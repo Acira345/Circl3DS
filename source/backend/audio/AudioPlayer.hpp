@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <memory>
+#include <new>
 
 #include "minimp3_ex.h"
 
@@ -131,7 +133,15 @@ private:
 
     Mp3StreamIo* mp3Io = nullptr;
 private:
-    mp3dec_ex_t mp3;
+    std::unique_ptr<mp3dec_ex_t> mp3;
+    bool ensureMp3Allocated() {
+        if (!mp3) {
+            mp3.reset(new (std::nothrow) mp3dec_ex_t);
+            if (!mp3) return false;
+            std::memset(mp3.get(), 0, sizeof(mp3dec_ex_t));
+        }
+        return true;
+    }
     stb_vorbis* vorbisStream = nullptr;
     bool usingVorbis = false;
 
@@ -211,7 +221,7 @@ private:
     // =========================================================================
     struct PreparedPreview {
         Mp3StreamIo* mp3Io = nullptr;
-        mp3dec_ex_t mp3;
+        std::unique_ptr<mp3dec_ex_t> mp3;
         stb_vorbis* vorbisStream = nullptr;
         bool usingVorbis = false;
         u32 sampleRate = 44100;
@@ -229,10 +239,15 @@ private:
         PreparedPreview() {
             reset();
         }
+        ~PreparedPreview() {
+            release();
+        }
+        PreparedPreview(const PreparedPreview&) = delete;
+        PreparedPreview& operator=(const PreparedPreview&) = delete;
 
         void reset() {
             mp3Io = nullptr;
-            std::memset(&mp3, 0, sizeof(mp3));
+            mp3.reset();
             vorbisStream = nullptr;
             usingVorbis = false;
             sampleRate = 44100;
@@ -251,25 +266,28 @@ private:
         }
 
         void release() {
-            if (!usingVorbis && mp3Io) {
-                if (mp3.file.buffer) {
-                    mp3dec_ex_close(&mp3);
+            if (!usingVorbis) {
+                if (mp3) {
+                    if (mp3->file.buffer) {
+                        mp3dec_ex_close(mp3.get());
+                    }
+                    mp3.reset();
                 }
-                std::memset(&mp3, 0, sizeof(mp3));
-                delete mp3Io;
-                mp3Io = nullptr;
-            }
-            if (usingVorbis) {
+                if (mp3Io) {
+                    delete mp3Io;
+                    mp3Io = nullptr;
+                }
+            } else {
                 if (vorbisStream) {
                     stb_vorbis_close(vorbisStream);
                     vorbisStream = nullptr;
                 }
                 usingVorbis = false;
-            } else {
-                if (mp3.file.buffer) {
-                    mp3dec_ex_close(&mp3);
+                if (mp3) mp3.reset();
+                if (mp3Io) {
+                    delete mp3Io;
+                    mp3Io = nullptr;
                 }
-                std::memset(&mp3, 0, sizeof(mp3));
             }
             for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
                 if (audioBuffer[i]) { linearFree(audioBuffer[i]); audioBuffer[i] = nullptr; }
@@ -283,6 +301,7 @@ private:
     Thread previewWorker = nullptr;
     LightLock previewLock;
     LightEvent previewWake;
+    bool previewLocksInit = false;
     volatile bool previewQuit = false;
     volatile bool previewLoading = false;
     std::string reqPreviewPath = "";
@@ -290,7 +309,15 @@ private:
     int reqPreviewStartOff = 0;
     bool reqPreviewLoop = false;
     u32 reqPreviewId = 0;
-    PreparedPreview preparedPreview;
+    std::unique_ptr<PreparedPreview> preparedPreview;
+
+    void ensurePreviewLocks() {
+        if (!previewLocksInit) {
+            LightLock_Init(&previewLock);
+            LightEvent_Init(&previewWake, RESET_ONESHOT);
+            previewLocksInit = true;
+        }
+    }
 
     static void previewThreadMain(void* arg) {
         static_cast<AudioPlayer*>(arg)->runPreviewWorker();
@@ -313,125 +340,141 @@ private:
 
             if (!path.empty() && id != lastHandledPreviewId) {
                 lastHandledPreviewId = id;
-                PreparedPreview p;
-                p.usingVorbis = false;
-                p.vorbisStream = nullptr;
-                p.seekOffsetSamples = 0;
-                p.speedRate = std::max(0.5f, std::min(2.0f, rate));
-                p.startOffsetMs = startOff;
-                p.loop = loop;
+                std::unique_ptr<PreparedPreview> p(new (std::nothrow) PreparedPreview());
+                if (!p) {
+                    LightLock_Lock(&previewLock);
+                    if (id == reqPreviewId) previewLoading = false;
+                    LightLock_Unlock(&previewLock);
+                    continue;
+                }
+                p->usingVorbis = false;
+                p->vorbisStream = nullptr;
+                p->seekOffsetSamples = 0;
+                p->speedRate = std::max(0.5f, std::min(2.0f, rate));
+                p->startOffsetMs = startOff;
+                p->loop = loop;
 
                 bool tryOggFirst = hasOggHeaderOrExt(path);
                 if (tryOggFirst) {
                     int err = 0;
-                    p.vorbisStream = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
-                    if (p.vorbisStream) {
-                        stb_vorbis_info vinfo = stb_vorbis_get_info(p.vorbisStream);
-                        p.sampleRate = (vinfo.sample_rate > 0) ? vinfo.sample_rate : 44100;
-                        p.musicChannels = (vinfo.channels == 1) ? 1 : 2;
-                        p.usingVorbis = true;
+                    p->vorbisStream = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
+                    if (p->vorbisStream) {
+                        stb_vorbis_info vinfo = stb_vorbis_get_info(p->vorbisStream);
+                        p->sampleRate = (vinfo.sample_rate > 0) ? vinfo.sample_rate : 44100;
+                        p->musicChannels = (vinfo.channels == 1) ? 1 : 2;
+                        p->usingVorbis = true;
                     }
                 }
 
-                if (!p.usingVorbis) {
-                    std::memset(&p.mp3, 0, sizeof(p.mp3));
-                    p.mp3Io = new Mp3StreamIo();
-                    if (p.mp3Io->open(path) && mp3dec_ex_open_cb(&p.mp3, &p.mp3Io->io, MP3D_SEEK_TO_BYTE | MP3D_DO_NOT_SCAN) == 0 && p.mp3.info.hz > 0) {
-                        p.sampleRate = static_cast<u32>(p.mp3.info.hz);
-                        p.musicChannels = (p.mp3.info.channels == 1) ? 1 : 2;
+                if (!p->usingVorbis) {
+                    p->mp3.reset(new (std::nothrow) mp3dec_ex_t);
+                    if (p->mp3) std::memset(p->mp3.get(), 0, sizeof(mp3dec_ex_t));
+                    p->mp3Io = new (std::nothrow) Mp3StreamIo();
+                    if (p->mp3 && p->mp3Io && p->mp3Io->open(path) &&
+                        mp3dec_ex_open_cb(p->mp3.get(), &p->mp3Io->io, MP3D_SEEK_TO_BYTE | MP3D_DO_NOT_SCAN) == 0 &&
+                        p->mp3->info.hz > 0) {
+                        p->sampleRate = static_cast<u32>(p->mp3->info.hz);
+                        p->musicChannels = (p->mp3->info.channels == 1) ? 1 : 2;
                     } else {
-                        if (p.mp3.file.buffer) mp3dec_ex_close(&p.mp3);
-                        std::memset(&p.mp3, 0, sizeof(p.mp3));
-                        if (p.mp3Io) { delete p.mp3Io; p.mp3Io = nullptr; }
+                        if (p->mp3) {
+                            if (p->mp3->file.buffer) mp3dec_ex_close(p->mp3.get());
+                            p->mp3.reset();
+                        }
+                        if (p->mp3Io) { delete p->mp3Io; p->mp3Io = nullptr; }
                         int err = 0;
-                        p.vorbisStream = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
-                        if (!p.vorbisStream) {
-                            p.release();
+                        p->vorbisStream = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
+                        if (!p->vorbisStream) {
+                            p->release();
+                            LightLock_Lock(&previewLock);
+                            if (id == reqPreviewId) previewLoading = false;
+                            LightLock_Unlock(&previewLock);
                             continue;
                         }
-                        stb_vorbis_info vinfo = stb_vorbis_get_info(p.vorbisStream);
-                        p.sampleRate = (vinfo.sample_rate > 0) ? vinfo.sample_rate : 44100;
-                        p.musicChannels = (vinfo.channels == 1) ? 1 : 2;
-                        p.usingVorbis = true;
+                        stb_vorbis_info vinfo = stb_vorbis_get_info(p->vorbisStream);
+                        p->sampleRate = (vinfo.sample_rate > 0) ? vinfo.sample_rate : 44100;
+                        p->musicChannels = (vinfo.channels == 1) ? 1 : 2;
+                        p->usingVorbis = true;
                     }
                 }
 
                 if (previewQuit || id != reqPreviewId) {
-                    p.release();
+                    p->release();
                     continue;
                 }
 
                 if (startOff > 0) {
-                    if (p.usingVorbis && p.vorbisStream) {
-                        unsigned int targetFrame = static_cast<unsigned int>((static_cast<u64>(startOff) * p.sampleRate) / 1000ULL);
-                        if (stb_vorbis_seek(p.vorbisStream, targetFrame)) {
-                            int act = stb_vorbis_get_sample_offset(p.vorbisStream);
-                            p.seekOffsetSamples = (act >= 0) ? static_cast<u64>(act) : targetFrame;
+                    if (p->usingVorbis && p->vorbisStream) {
+                        unsigned int targetFrame = static_cast<unsigned int>((static_cast<u64>(startOff) * p->sampleRate) / 1000ULL);
+                        if (stb_vorbis_seek(p->vorbisStream, targetFrame)) {
+                            int act = stb_vorbis_get_sample_offset(p->vorbisStream);
+                            p->seekOffsetSamples = (act >= 0) ? static_cast<u64>(act) : targetFrame;
                         }
-                    } else if (p.sampleRate > 0 && p.musicChannels > 0) {
-                        seekMp3ToMs(p.mp3, p.mp3Io, startOff, p.sampleRate, p.musicChannels, p.seekOffsetSamples);
+                    } else if (p->mp3 && p->sampleRate > 0 && p->musicChannels > 0) {
+                        seekMp3ToMs(*p->mp3, p->mp3Io, startOff, p->sampleRate, p->musicChannels, p->seekOffsetSamples);
                     }
                 }
 
                 if (previewQuit || id != reqPreviewId) {
-                    p.release();
+                    p->release();
                     continue;
                 }
 
-                size_t bufferSize = AUDIO_BUFFER_FRAMES * p.musicChannels * sizeof(s16);
+                size_t bufferSize = AUDIO_BUFFER_FRAMES * p->musicChannels * sizeof(s16);
                 bool allocOk = true;
                 for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
-                    p.audioBuffer[i] = static_cast<s16*>(linearAlloc(bufferSize));
-                    if (!p.audioBuffer[i]) allocOk = false;
+                    p->audioBuffer[i] = static_cast<s16*>(linearAlloc(bufferSize));
+                    if (!p->audioBuffer[i]) allocOk = false;
                 }
                 if (!allocOk) {
-                    p.release();
+                    p->release();
+                    LightLock_Lock(&previewLock);
+                    if (id == reqPreviewId) previewLoading = false;
+                    LightLock_Unlock(&previewLock);
                     continue;
                 }
 
                 for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
-                    size_t samplesToRead = AUDIO_BUFFER_FRAMES * p.musicChannels;
+                    size_t samplesToRead = AUDIO_BUFFER_FRAMES * p->musicChannels;
                     size_t samplesRead = 0;
-                    if (p.usingVorbis && p.vorbisStream) {
+                    if (p->usingVorbis && p->vorbisStream) {
                         int frames = stb_vorbis_get_samples_short_interleaved(
-                            p.vorbisStream, p.musicChannels, p.audioBuffer[i], static_cast<int>(samplesToRead)
+                            p->vorbisStream, p->musicChannels, p->audioBuffer[i], static_cast<int>(samplesToRead)
                         );
-                        if (frames > 0) samplesRead = static_cast<size_t>(frames) * p.musicChannels;
-                    } else {
-                        samplesRead = mp3dec_ex_read(&p.mp3, p.audioBuffer[i], samplesToRead);
+                        if (frames > 0) samplesRead = static_cast<size_t>(frames) * p->musicChannels;
+                    } else if (p->mp3) {
+                        samplesRead = mp3dec_ex_read(p->mp3.get(), p->audioBuffer[i], samplesToRead);
                     }
                     if (i == 0 && samplesRead == 0 && startOff > 0) {
-                        if (p.usingVorbis && p.vorbisStream) {
-                            stb_vorbis_seek(p.vorbisStream, 0);
+                        if (p->usingVorbis && p->vorbisStream) {
+                            stb_vorbis_seek(p->vorbisStream, 0);
                             int frames = stb_vorbis_get_samples_short_interleaved(
-                                p.vorbisStream, p.musicChannels, p.audioBuffer[i], static_cast<int>(samplesToRead)
+                                p->vorbisStream, p->musicChannels, p->audioBuffer[i], static_cast<int>(samplesToRead)
                             );
-                            if (frames > 0) samplesRead = static_cast<size_t>(frames) * p.musicChannels;
-                        } else {
-                            p.mp3.last_error = 0;
-                            seekMp3ToMs(p.mp3, p.mp3Io, 0, p.sampleRate, p.musicChannels, p.seekOffsetSamples);
-                            samplesRead = mp3dec_ex_read(&p.mp3, p.audioBuffer[i], samplesToRead);
+                            if (frames > 0) samplesRead = static_cast<size_t>(frames) * p->musicChannels;
+                        } else if (p->mp3) {
+                            p->mp3->last_error = 0;
+                            seekMp3ToMs(*p->mp3, p->mp3Io, 0, p->sampleRate, p->musicChannels, p->seekOffsetSamples);
+                            samplesRead = mp3dec_ex_read(p->mp3.get(), p->audioBuffer[i], samplesToRead);
                         }
-                        p.startOffsetMs = 0;
-                        p.seekOffsetSamples = 0;
+                        p->startOffsetMs = 0;
+                        p->seekOffsetSamples = 0;
                     }
                     if (samplesRead > 0) {
-                        DSP_FlushDataCache(p.audioBuffer[i], samplesRead * sizeof(s16));
+                        DSP_FlushDataCache(p->audioBuffer[i], samplesRead * sizeof(s16));
                     }
-                    p.bufferSamples[i] = samplesRead;
+                    p->bufferSamples[i] = samplesRead;
                 }
 
-                p.loadedMusicPath = path;
-                p.id = id;
-                p.ready = true;
+                p->loadedMusicPath = path;
+                p->id = id;
+                p->ready = true;
 
                 LightLock_Lock(&previewLock);
                 if (id == reqPreviewId && !previewQuit) {
-                    preparedPreview.release();
-                    preparedPreview = p;
-                    p.reset();
+                    if (preparedPreview) preparedPreview->release();
+                    preparedPreview = std::move(p);
                 } else {
-                    p.release();
+                    p->release();
                 }
                 LightLock_Unlock(&previewLock);
             }
@@ -881,7 +924,7 @@ private:
                 samplesRead = static_cast<size_t>(frames) * musicChannels;
             }
         } else {
-            samplesRead = mp3dec_ex_read(&mp3, audioBuffer[index], samplesToRead);
+            if (mp3) samplesRead = mp3dec_ex_read(mp3.get(), audioBuffer[index], samplesToRead);
         }
 
         // Bucle sin interrupción (Seamless Loop): si se alcanza el final de la pista y el bucle está activo,
@@ -897,8 +940,8 @@ private:
                 if (act >= 0) targetFrame = static_cast<unsigned int>(act);
                 seekOffsetSamples = targetFrame;
             } else {
-                if (!seekMp3ToMs(mp3, mp3Io, loopOffsetMs, sampleRate, musicChannels, seekOffsetSamples)) {
-                    seekMp3ToMs(mp3, mp3Io, 0, sampleRate, musicChannels, seekOffsetSamples);
+                if (mp3 && !seekMp3ToMs(*mp3, mp3Io, loopOffsetMs, sampleRate, musicChannels, seekOffsetSamples)) {
+                    seekMp3ToMs(*mp3, mp3Io, 0, sampleRate, musicChannels, seekOffsetSamples);
                 }
             }
 
@@ -913,7 +956,7 @@ private:
                 );
                 if (frames > 0) extra = static_cast<size_t>(frames) * musicChannels;
             } else {
-                extra = mp3dec_ex_read(&mp3, audioBuffer[index] + samplesRead, remaining);
+                if (mp3) extra = mp3dec_ex_read(mp3.get(), audioBuffer[index] + samplesRead, remaining);
             }
             samplesRead += extra;
         }
@@ -961,16 +1004,27 @@ private:
     }
 
 public:
-    AudioPlayer() = default;
+    AudioPlayer() {
+        std::memset(&waveBuf, 0, sizeof(waveBuf));
+        for (int i = 0; i < 5; ++i) std::memset(&hitSounds[i].waveBuf, 0, sizeof(ndspWaveBuf));
+        std::memset(&ncKick.waveBuf, 0, sizeof(ndspWaveBuf));
+        std::memset(&ncClap.waveBuf, 0, sizeof(ndspWaveBuf));
+        std::memset(&ncHat.waveBuf, 0, sizeof(ndspWaveBuf));
+        std::memset(&ncCrash.waveBuf, 0, sizeof(ndspWaveBuf));
+    }
+    AudioPlayer(const AudioPlayer&) = delete;
+    AudioPlayer& operator=(const AudioPlayer&) = delete;
     ~AudioPlayer() {
         stopAsyncLoader();
         exitAll();
     }
 
+    bool isDspReady() const { return dspReady; }
+
     bool startAsyncLoader(bool isNew3DS = false) {
+        if (previewWorker) return true;
         ensureStreamLocks();
-        LightLock_Init(&previewLock);
-        LightEvent_Init(&previewWake, RESET_ONESHOT);
+        ensurePreviewLocks();
         previewQuit = false;
         previewLoading = false;
 
@@ -978,9 +1032,10 @@ public:
         svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
         s32 workerPrio = std::min<s32>(0x3F, prio + 1);
 
-        APT_SetAppCpuTimeLimit(isNew3DS ? 70 : 30);
-        // Ejecutar en el núcleo 1 para paralelizar con AsyncTextureLoader / VideoPlayer (que usan el núcleo 2 en New 3DS)
-        previewWorker = threadCreate(previewThreadMain, this, 64 * 1024, workerPrio, 1, false);
+        Result cpuRes = APT_SetAppCpuTimeLimit(30);
+        if (R_SUCCEEDED(cpuRes)) {
+            previewWorker = threadCreate(previewThreadMain, this, 64 * 1024, workerPrio, 1, false);
+        }
         if (isNew3DS && !previewWorker) {
             previewWorker = threadCreate(previewThreadMain, this, 64 * 1024, workerPrio, 2, false);
         }
@@ -992,10 +1047,11 @@ public:
         if (!previewWorker) return;
         previewQuit = true;
         streamActive = false;
+        ensurePreviewLocks();
         LightLock_Lock(&previewLock);
         reqPreviewPath.clear();
         reqPreviewId++;
-        preparedPreview.release();
+        if (preparedPreview) { preparedPreview->release(); preparedPreview.reset(); }
         LightEvent_Signal(&previewWake);
         LightLock_Unlock(&previewLock);
 
@@ -1015,6 +1071,10 @@ public:
 
     // Solicita la carga y reproducción de la vista previa de una canción sin bloquear el hilo principal
     void requestPreview(const std::string& filepath, float rate = 1.0f, int startOffsetMs = 0, bool loop = false, bool forceReload = false) {
+        if (!dspReady) {
+            cancelPreview();
+            return;
+        }
         if (filepath.empty()) {
             cancelPreview();
             stopMusicInternal();
@@ -1031,6 +1091,7 @@ public:
             return;
         }
 
+        ensurePreviewLocks();
         LightLock_Lock(&previewLock);
         if (forceReload || isSongFinished() || reqPreviewPath != filepath || reqPreviewStartOff != startOffsetMs || reqPreviewLoop != loop) {
             reqPreviewPath = filepath;
@@ -1039,22 +1100,24 @@ public:
             reqPreviewLoop = loop;
             reqPreviewId++;
             previewLoading = true;
-            preparedPreview.release();
+            if (preparedPreview) { preparedPreview->release(); preparedPreview.reset(); }
             LightEvent_Signal(&previewWake);
         }
         LightLock_Unlock(&previewLock);
     }
 
     void cancelPreview() {
+        ensurePreviewLocks();
         LightLock_Lock(&previewLock);
         reqPreviewPath.clear();
         reqPreviewId++;
         previewLoading = false;
-        preparedPreview.release();
+        if (preparedPreview) { preparedPreview->release(); preparedPreview.reset(); }
         LightLock_Unlock(&previewLock);
     }
 
     bool isPreviewLoading() {
+        if (!previewLocksInit) return false;
         LightLock_Lock(&previewLock);
         bool loading = previewLoading && !reqPreviewPath.empty();
         LightLock_Unlock(&previewLock);
@@ -1062,38 +1125,37 @@ public:
     }
 
     void pollPreview() {
-        if (!dspReady) return;
-        PreparedPreview p;
-        bool haveNew = false;
+        if (!dspReady || !previewLocksInit) return;
+        std::unique_ptr<PreparedPreview> p;
 
         LightLock_Lock(&previewLock);
-        if (preparedPreview.ready && preparedPreview.id == reqPreviewId) {
-            p = preparedPreview;
-            preparedPreview.reset();
+        if (preparedPreview && preparedPreview->ready && preparedPreview->id == reqPreviewId) {
+            p = std::move(preparedPreview);
             previewLoading = false;
-            haveNew = true;
         }
         LightLock_Unlock(&previewLock);
 
-        if (haveNew) {
+        if (p) {
             stopMusicInternal();
 
-            mp3 = p.mp3;
-            mp3Io = p.mp3Io;
-            p.mp3Io = nullptr;
-            vorbisStream = p.vorbisStream;
-            usingVorbis = p.usingVorbis;
-            sampleRate = p.sampleRate;
-            musicChannels = p.musicChannels;
-            speedRate = p.speedRate;
-            seekOffsetSamples = p.seekOffsetSamples;
-            loadedMusicPath = p.loadedMusicPath;
+            mp3 = std::move(p->mp3);
+            mp3Io = p->mp3Io;
+            p->mp3Io = nullptr;
+            vorbisStream = p->vorbisStream;
+            p->vorbisStream = nullptr;
+            usingVorbis = p->usingVorbis;
+            p->usingVorbis = false;
+            sampleRate = p->sampleRate;
+            musicChannels = p->musicChannels;
+            speedRate = p->speedRate;
+            seekOffsetSamples = p->seekOffsetSamples;
+            loadedMusicPath = p->loadedMusicPath;
             isLoaded = true;
             isPaused = false;
             eofReached = false;
             inLeadIn = false;
-            loopEnabled = p.loop;
-            loopOffsetMs = p.startOffsetMs;
+            loopEnabled = p->loop;
+            loopOffsetMs = p->startOffsetMs;
 
             ndspChnReset(musicChannel);
             ndspChnSetInterp(musicChannel, NDSP_INTERP_POLYPHASE);
@@ -1105,8 +1167,8 @@ public:
             applyChannelGain(musicChannel, musicGain);
 
             for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
-                audioBuffer[i] = p.audioBuffer[i];
-                p.audioBuffer[i] = nullptr;
+                audioBuffer[i] = p->audioBuffer[i];
+                p->audioBuffer[i] = nullptr;
             }
 
             ensureStreamLocks();
@@ -1116,8 +1178,8 @@ public:
             std::memset(&waveBuf, 0, sizeof(waveBuf));
             for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
                 waveBuf[i].data_vaddr = audioBuffer[i];
-                if (p.bufferSamples[i] > 0) {
-                    waveBuf[i].nsamples = p.bufferSamples[i] / musicChannels;
+                if (p->bufferSamples[i] > 0) {
+                    waveBuf[i].nsamples = p->bufferSamples[i] / musicChannels;
                     waveBuf[i].status = NDSP_WBUF_FREE;
                     ndspChnWaveBufAdd(musicChannel, &waveBuf[i]);
                     streamBufState[i] = STREAM_BUF_QUEUED;
@@ -1132,7 +1194,7 @@ public:
             totalSamplesPlayed = seekOffsetSamples;
             lastReportedTimeMs = -999999;
             musicStartTick = osGetTime();
-            musicPlayheadOffsetMs = (p.startOffsetMs > 0) ? static_cast<u64>(p.startOffsetMs) : 0;
+            musicPlayheadOffsetMs = (p->startOffsetMs > 0) ? static_cast<u64>(p->startOffsetMs) : 0;
             streamActive = (previewWorker != nullptr);
             LightLock_Unlock(&streamStateLock);
             LightLock_Unlock(&streamDecodeLock);
@@ -1341,11 +1403,16 @@ public:
         }
 
         if (!usingVorbis) {
-            if (mp3dec_ex_open(&mp3, filepath.c_str(), MP3D_SEEK_TO_SAMPLE | MP3D_DO_NOT_SCAN) == 0 && mp3.info.hz > 0) {
-                sampleRate = static_cast<u32>(mp3.info.hz);
-                musicChannels = (mp3.info.channels == 1) ? 1 : 2;
+            if (ensureMp3Allocated() &&
+                mp3dec_ex_open(mp3.get(), filepath.c_str(), MP3D_SEEK_TO_SAMPLE | MP3D_DO_NOT_SCAN) == 0 &&
+                mp3->info.hz > 0) {
+                sampleRate = static_cast<u32>(mp3->info.hz);
+                musicChannels = (mp3->info.channels == 1) ? 1 : 2;
             } else {
-                // Fallback a Ogg Vorbis por si el archivo tiene extensión .mp3 pero contenido .ogg
+                if (mp3) {
+                    if (mp3->file.buffer) mp3dec_ex_close(mp3.get());
+                    std::memset(mp3.get(), 0, sizeof(mp3dec_ex_t));
+                }
                 int err = 0;
                 vorbisStream = stb_vorbis_open_filename(filepath.c_str(), &err, nullptr);
                 if (!vorbisStream) return false;
@@ -1365,7 +1432,7 @@ public:
                     seekOffsetSamples = (act >= 0) ? static_cast<u64>(act) : targetFrame;
                 }
             } else if (sampleRate > 0 && musicChannels > 0) {
-                seekMp3ToMs(mp3, mp3Io, startOffsetMs, sampleRate, musicChannels, seekOffsetSamples);
+                if (mp3) seekMp3ToMs(*mp3, mp3Io, startOffsetMs, sampleRate, musicChannels, seekOffsetSamples);
             }
         }
 
@@ -1375,19 +1442,25 @@ public:
         isPaused = false;
         eofReached = false;
 
-        ndspChnReset(musicChannel);
-        ndspChnSetInterp(musicChannel, NDSP_INTERP_POLYPHASE);
-        ndspChnSetRate(musicChannel, static_cast<float>(sampleRate) * speedRate);
-        ndspChnSetFormat(
-            musicChannel,
-            (musicChannels == 1) ? NDSP_FORMAT_MONO_PCM16 : NDSP_FORMAT_STEREO_PCM16
-        );
-        applyChannelGain(musicChannel, musicGain);
+        if (dspReady) {
+            ndspChnReset(musicChannel);
+            ndspChnSetInterp(musicChannel, NDSP_INTERP_POLYPHASE);
+            ndspChnSetRate(musicChannel, static_cast<float>(sampleRate) * speedRate);
+            ndspChnSetFormat(
+                musicChannel,
+                (musicChannels == 1) ? NDSP_FORMAT_MONO_PCM16 : NDSP_FORMAT_STEREO_PCM16
+            );
+            applyChannelGain(musicChannel, musicGain);
+        }
 
         size_t bufferSize = AUDIO_BUFFER_FRAMES * musicChannels * sizeof(s16);
         std::memset(&waveBuf, 0, sizeof(waveBuf));
         for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
             audioBuffer[i] = static_cast<s16*>(linearAlloc(bufferSize));
+            if (!audioBuffer[i]) {
+                stopMusicInternal();
+                return false;
+            }
             waveBuf[i].data_vaddr = audioBuffer[i];
             waveBuf[i].status = NDSP_WBUF_DONE;
             preloadedBufReady[i] = false;
@@ -1412,7 +1485,7 @@ public:
                         );
                         if (frames > 0) samplesRead = static_cast<size_t>(frames) * musicChannels;
                     } else {
-                        samplesRead = mp3dec_ex_read(&mp3, audioBuffer[i], samplesToRead);
+                        if (mp3) samplesRead = mp3dec_ex_read(mp3.get(), audioBuffer[i], samplesToRead);
                     }
                     if (samplesRead > 0) {
                         DSP_FlushDataCache(audioBuffer[i], samplesRead * sizeof(s16));
@@ -1483,7 +1556,7 @@ public:
                 stb_vorbis_seek(vorbisStream, 0);
             } else {
                 u64 dummySeek = 0;
-                seekMp3ToMs(mp3, mp3Io, 0, sampleRate, musicChannels, dummySeek);
+                if (mp3) seekMp3ToMs(*mp3, mp3Io, 0, sampleRate, musicChannels, dummySeek);
             }
             if (dspReady) {
                 ndspChnReset(musicChannel);
@@ -1505,7 +1578,7 @@ public:
             seekOffsetSamples = targetFrame;
             totalSamplesPlayed = targetFrame;
         } else if (musicChannels > 0) {
-            seekMp3ToMs(mp3, mp3Io, targetMs, sampleRate, musicChannels, seekOffsetSamples);
+            if (mp3) seekMp3ToMs(*mp3, mp3Io, targetMs, sampleRate, musicChannels, seekOffsetSamples);
             totalSamplesPlayed = seekOffsetSamples;
         } else {
             seekOffsetSamples = (static_cast<u64>(targetMs) * sampleRate) / 1000ULL;
@@ -1562,7 +1635,7 @@ public:
                 samplesRead = static_cast<size_t>(frames) * musicChannels;
             }
         } else {
-            samplesRead = mp3dec_ex_read(&mp3, audioBuffer[index], samplesToRead);
+            if (mp3) samplesRead = mp3dec_ex_read(mp3.get(), audioBuffer[index], samplesToRead);
         }
 
         // Bucle sin interrupción (Seamless Loop): si se alcanza el final de la pista y el bucle está activo,
@@ -1578,8 +1651,8 @@ public:
                 if (act >= 0) targetFrame = static_cast<unsigned int>(act);
                 seekOffsetSamples = targetFrame;
             } else {
-                if (!seekMp3ToMs(mp3, mp3Io, loopOffsetMs, sampleRate, musicChannels, seekOffsetSamples)) {
-                    seekMp3ToMs(mp3, mp3Io, 0, sampleRate, musicChannels, seekOffsetSamples);
+                if (mp3 && !seekMp3ToMs(*mp3, mp3Io, loopOffsetMs, sampleRate, musicChannels, seekOffsetSamples)) {
+                    seekMp3ToMs(*mp3, mp3Io, 0, sampleRate, musicChannels, seekOffsetSamples);
                 }
             }
 
@@ -1596,7 +1669,7 @@ public:
                 );
                 if (frames > 0) extra = static_cast<size_t>(frames) * musicChannels;
             } else {
-                extra = mp3dec_ex_read(&mp3, audioBuffer[index] + samplesRead, remaining);
+                if (mp3) extra = mp3dec_ex_read(mp3.get(), audioBuffer[index] + samplesRead, remaining);
             }
             samplesRead += extra;
         }
@@ -1758,18 +1831,18 @@ public:
             musicPlayheadOffsetMs = 0;
             lastReportedTimeMs = -999999;
             loadedMusicPath = "";
-            ndspChnReset(musicChannel);
+            if (dspReady) ndspChnReset(musicChannel);
             if (usingVorbis) {
                 if (vorbisStream) {
                     stb_vorbis_close(vorbisStream);
                     vorbisStream = nullptr;
                 }
                 usingVorbis = false;
-            } else {
-                if (mp3.file.buffer) {
-                    mp3dec_ex_close(&mp3);
+            } else if (mp3) {
+                if (mp3->file.buffer) {
+                    mp3dec_ex_close(mp3.get());
                 }
-                std::memset(&mp3, 0, sizeof(mp3));
+                std::memset(mp3.get(), 0, sizeof(mp3dec_ex_t));
             }
             for (size_t i = 0; i < AUDIO_BUFFER_COUNT; ++i) {
                 if (audioBuffer[i]) { linearFree(audioBuffer[i]); audioBuffer[i] = nullptr; }

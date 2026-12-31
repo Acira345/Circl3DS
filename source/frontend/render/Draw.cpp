@@ -7,10 +7,182 @@
 
 namespace {
     C2D_TextBuf s_staticTextBuf = nullptr;
+    C2D_TextBuf s_measureBuf = nullptr;
     size_t s_staticGlyphCount = 0;
     std::unordered_map<std::string, C2D_Text> s_staticTextMap;
     std::unordered_map<std::string, C2D_Text> s_frameTextMap;
     C2D_TextBuf s_lastFrameBuf = nullptr;
+    int s_fontScaleMode = 1; // 0 = Compact, 1 = Normal, 2 = Large
+
+    inline size_t utf8CodepointLength(const std::string& str) {
+        size_t count = 0;
+        for (size_t i = 0; i < str.size(); ++i) {
+            unsigned char c = static_cast<unsigned char>(str[i]);
+            if ((c & 0xC0u) != 0x80u) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    inline size_t utf8PrefixByteLen(const std::string& str, size_t maxCodepoints) {
+        size_t count = 0;
+        size_t i = 0;
+        while (i < str.size()) {
+            unsigned char c = static_cast<unsigned char>(str[i]);
+            if ((c & 0xC0u) != 0x80u) {
+                if (count >= maxCodepoints) break;
+                ++count;
+            }
+            ++i;
+        }
+        return i;
+    }
+
+    float measureTextWidthRaw(const char* str, float rawScale) {
+        if (!str || str[0] == '\0') return 0.0f;
+        if (!s_measureBuf) {
+            s_measureBuf = C2D_TextBufNew(1024);
+        }
+        if (!s_measureBuf) return 0.0f;
+        C2D_TextBufClear(s_measureBuf);
+        C2D_Text t;
+        C2D_TextParse(&t, s_measureBuf, str);
+        C2D_TextOptimize(&t);
+        float w = 0.0f, h = 0.0f;
+        C2D_TextGetDimensions(&t, rawScale, rawScale, &w, &h);
+        return w;
+    }
+
+    std::string truncateTextToWidthRaw(const std::string& str, float rawScale, float maxWidth) {
+        if (maxWidth <= 0.0f || str.empty()) return "";
+        if (measureTextWidthRaw(str.c_str(), rawScale) <= maxWidth) return str;
+
+        const std::string ellipsis = "...";
+        if (measureTextWidthRaw(ellipsis.c_str(), rawScale) > maxWidth) return "";
+
+        size_t totalCp = utf8CodepointLength(str);
+        size_t lo = 0;
+        size_t hi = totalCp;
+        size_t best = 0;
+        while (lo <= hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            size_t byteLen = utf8PrefixByteLen(str, mid);
+            std::string candidate = str.substr(0, byteLen) + ellipsis;
+            if (measureTextWidthRaw(candidate.c_str(), rawScale) <= maxWidth) {
+                best = mid;
+                lo = mid + 1;
+            } else {
+                if (mid == 0) break;
+                hi = mid - 1;
+            }
+        }
+        return str.substr(0, utf8PrefixByteLen(str, best)) + ellipsis;
+    }
+
+    void drawTextRaw(C2D_TextBuf buf, float x, float y, float rawScale, u32 color, const char* str, float z) {
+        if (!buf || !str || str[0] == '\0') return;
+        C2D_Text text;
+        drawCachedTextParse(&text, buf, str);
+        float rx = std::round(x);
+        float ry = std::round(y);
+        C2D_DrawText(&text, C2D_WithColor, rx, ry, z, rawScale, rawScale, color);
+    }
+
+    void drawCenteredTextRaw(C2D_TextBuf buf, float cx, float cy, float rawScale, u32 color, const char* str, float z) {
+        if (!buf || !str || str[0] == '\0') return;
+        C2D_Text text;
+        drawCachedTextParse(&text, buf, str);
+        float w = 0.0f, h = 0.0f;
+        C2D_TextGetDimensions(&text, rawScale, rawScale, &w, &h);
+        float rx = std::round(cx - (w * 0.5f));
+        float ry = std::round(cy - (h * 0.5f));
+        C2D_DrawText(&text, C2D_WithColor, rx, ry, z, rawScale, rawScale, color);
+    }
+
+    void drawTextWithShadowRaw(C2D_TextBuf buf, float x, float y, float rawScale, u32 color, const char* str, float z, u32 shadowColor) {
+        if (!buf || !str || str[0] == '\0') return;
+        C2D_Text text;
+        drawCachedTextParse(&text, buf, str);
+        float rx = std::round(x);
+        float ry = std::round(y);
+        C2D_DrawText(&text, C2D_WithColor, rx + 1.0f, ry + 1.0f, z - 0.001f, rawScale, rawScale, shadowColor);
+        C2D_DrawText(&text, C2D_WithColor, rx, ry, z, rawScale, rawScale, color);
+    }
+
+    void drawCenteredTextWithShadowRaw(C2D_TextBuf buf, float cx, float cy, float rawScale, u32 color, const char* str, float z, u32 shadowColor) {
+        if (!buf || !str || str[0] == '\0') return;
+        C2D_Text text;
+        drawCachedTextParse(&text, buf, str);
+        float w = 0.0f, h = 0.0f;
+        C2D_TextGetDimensions(&text, rawScale, rawScale, &w, &h);
+        float rx = std::round(cx - (w * 0.5f));
+        float ry = std::round(cy - (h * 0.5f));
+        C2D_DrawText(&text, C2D_WithColor, rx + 1.0f, ry + 1.0f, z - 0.001f, rawScale, rawScale, shadowColor);
+        C2D_DrawText(&text, C2D_WithColor, rx, ry, z, rawScale, rawScale, color);
+    }
+
+    void drawRightAlignedTextRaw(C2D_TextBuf buf, float rx, float y, float rawScale, u32 color, const char* str, float z) {
+        if (!buf || !str || str[0] == '\0') return;
+        C2D_Text text;
+        drawCachedTextParse(&text, buf, str);
+        float w = 0.0f, h = 0.0f;
+        C2D_TextGetDimensions(&text, rawScale, rawScale, &w, &h);
+        float drawX = std::round(rx - w);
+        float drawY = std::round(y);
+        C2D_DrawText(&text, C2D_WithColor, drawX, drawY, z, rawScale, rawScale, color);
+    }
+
+    void fitText(const char* str, float requestedScale, float maxWidth, float& outRawScale, std::string& outStr) {
+        float effScale = normalizeReadableScale(requestedScale);
+        outStr = str ? str : "";
+        outRawScale = effScale;
+        if (maxWidth <= 0.0f || outStr.empty()) return;
+
+        float w = measureTextWidthRaw(outStr.c_str(), effScale);
+        if (w <= maxWidth) return;
+
+        float minScale = std::min(effScale, 0.34f);
+        float targetScale = effScale * (maxWidth / w);
+        if (targetScale >= minScale) {
+            outRawScale = targetScale;
+        } else {
+            outRawScale = minScale;
+            outStr = truncateTextToWidthRaw(outStr, outRawScale, maxWidth);
+        }
+    }
+}
+
+void setGlobalFontScaleMode(int mode) {
+    if (mode < 0) mode = 0;
+    if (mode > 2) mode = 2;
+    s_fontScaleMode = mode;
+}
+
+int getGlobalFontScaleMode() {
+    return s_fontScaleMode;
+}
+
+float normalizeReadableScale(float requestedScale) {
+    float clamped = std::max(0.20f, requestedScale);
+    float lifted = (clamped < 0.48f)
+        ? (0.36f + (clamped - 0.20f) * (0.12f / 0.28f))
+        : clamped;
+
+    float mult = 1.00f;
+    if (s_fontScaleMode == 0) mult = 0.92f;
+    else if (s_fontScaleMode == 2) mult = 1.12f;
+
+    float effMult = (lifted > 0.65f) ? (1.0f + (mult - 1.0f) * 0.35f) : mult;
+    return lifted * effMult;
+}
+
+float measureTextWidth(const char* str, float scale) {
+    return measureTextWidthRaw(str, normalizeReadableScale(scale));
+}
+
+std::string truncateTextToWidth(const std::string& str, float scale, float maxWidth) {
+    return truncateTextToWidthRaw(str, normalizeReadableScale(scale), maxWidth);
 }
 
 void resetDrawFrameTextCache() {
@@ -32,6 +204,10 @@ void shutdownDrawTextCache() {
     if (s_staticTextBuf) {
         C2D_TextBufDelete(s_staticTextBuf);
         s_staticTextBuf = nullptr;
+    }
+    if (s_measureBuf) {
+        C2D_TextBufDelete(s_measureBuf);
+        s_measureBuf = nullptr;
     }
     s_staticGlyphCount = 0;
 }
@@ -123,57 +299,78 @@ void drawRectOutline(float x, float y, float w, float h, float thickness, u32 co
 }
 
 void drawText(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float rx = std::round(x);
-    float ry = std::round(y);
-    C2D_DrawText(&text, C2D_WithColor, rx, ry, z, scale, scale, color);
+    drawTextRaw(buf, x, y, normalizeReadableScale(scale), color, str, z);
 }
 
 void drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float w = 0.0f, h = 0.0f;
-    C2D_TextGetDimensions(&text, scale, scale, &w, &h);
-    float rx = std::round(cx - (w * 0.5f));
-    float ry = std::round(cy - (h * 0.5f));
-    C2D_DrawText(&text, C2D_WithColor, rx, ry, z, scale, scale, color);
+    drawCenteredTextRaw(buf, cx, cy, normalizeReadableScale(scale), color, str, z);
 }
 
 void drawTextWithShadow(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float z, u32 shadowColor) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float rx = std::round(x);
-    float ry = std::round(y);
-    C2D_DrawText(&text, C2D_WithColor, rx + 1.0f, ry + 1.0f, z - 0.001f, scale, scale, shadowColor);
-    C2D_DrawText(&text, C2D_WithColor, rx, ry, z, scale, scale, color);
+    drawTextWithShadowRaw(buf, x, y, normalizeReadableScale(scale), color, str, z, shadowColor);
 }
 
 void drawCenteredTextWithShadow(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z, u32 shadowColor) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float w = 0.0f, h = 0.0f;
-    C2D_TextGetDimensions(&text, scale, scale, &w, &h);
-    float rx = std::round(cx - (w * 0.5f));
-    float ry = std::round(cy - (h * 0.5f));
-    C2D_DrawText(&text, C2D_WithColor, rx + 1.0f, ry + 1.0f, z - 0.001f, scale, scale, shadowColor);
-    C2D_DrawText(&text, C2D_WithColor, rx, ry, z, scale, scale, color);
+    drawCenteredTextWithShadowRaw(buf, cx, cy, normalizeReadableScale(scale), color, str, z, shadowColor);
 }
 
 void drawRightAlignedText(C2D_TextBuf buf, float rx, float y, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    C2D_DrawText(&text, C2D_WithColor | C2D_AlignRight, rx, y, z, scale, scale, color);
+    drawRightAlignedTextRaw(buf, rx, y, normalizeReadableScale(scale), color, str, z);
 }
 
-void drawKeyBadge(C2D_TextBuf buf, float x, float y, const char* key, const char* label, u32 keyClr, u32 textClr, float z) {
+void drawTextFit(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float maxWidth, float z) {
+    float rawScale = 0.0f;
+    std::string fitted;
+    fitText(str, scale, maxWidth, rawScale, fitted);
+    drawTextRaw(buf, x, y, rawScale, color, fitted.c_str(), z);
+}
+
+void drawCenteredTextFit(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float maxWidth, float z) {
+    float rawScale = 0.0f;
+    std::string fitted;
+    fitText(str, scale, maxWidth, rawScale, fitted);
+    drawCenteredTextRaw(buf, cx, cy, rawScale, color, fitted.c_str(), z);
+}
+
+void drawTextWithShadowFit(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float maxWidth, float z, u32 shadowColor) {
+    float rawScale = 0.0f;
+    std::string fitted;
+    fitText(str, scale, maxWidth, rawScale, fitted);
+    drawTextWithShadowRaw(buf, x, y, rawScale, color, fitted.c_str(), z, shadowColor);
+}
+
+void drawCenteredTextWithShadowFit(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float maxWidth, float z, u32 shadowColor) {
+    float rawScale = 0.0f;
+    std::string fitted;
+    fitText(str, scale, maxWidth, rawScale, fitted);
+    drawCenteredTextWithShadowRaw(buf, cx, cy, rawScale, color, fitted.c_str(), z, shadowColor);
+}
+
+void drawRightAlignedTextFit(C2D_TextBuf buf, float rx, float y, float scale, u32 color, const char* str, float maxWidth, float z) {
+    float rawScale = 0.0f;
+    std::string fitted;
+    fitText(str, scale, maxWidth, rawScale, fitted);
+    drawRightAlignedTextRaw(buf, rx, y, rawScale, color, fitted.c_str(), z);
+}
+
+void drawKeyBadge(C2D_TextBuf buf, float x, float y, const char* key, const char* label, u32 keyClr, u32 textClr, float z, float maxLabelW) {
     float rx = std::round(x);
     float ry = std::round(y);
-    int len = key ? static_cast<int>(std::strlen(key)) : 1;
-    float kw = (len <= 1) ? 15.0f : std::round(8.0f + len * 6.0f);
-    Ui::pill(rx, ry - 1.0f, kw, 15.0f, z - 0.005f, keyClr);
-    drawCenteredText(buf, rx + kw * 0.5f, ry + 6.5f, (len > 3) ? 0.25f : 0.30f, Ui::rgba(0, 0, 0, 245), key, z);
-    drawTextWithShadow(buf, rx + kw + 4.0f, ry, 0.34f, textClr, label, z);
+    const char* safeKey = key ? key : "";
+    int len = static_cast<int>(std::strlen(safeKey));
+    float keyScale = (len > 3) ? 0.36f : 0.38f;
+    float pillH = 17.0f;
+    float kw = (len <= 1) ? 17.0f : std::round(std::max(20.0f, measureTextWidth(safeKey, keyScale) + 10.0f));
+    float pillY = ry - 2.0f;
+    Ui::pill(rx, pillY, kw, pillH, z - 0.005f, keyClr);
+    drawCenteredText(buf, rx + kw * 0.5f, pillY + pillH * 0.5f, keyScale, Ui::rgba(0, 0, 0, 245), safeKey, z);
+    if (label && label[0] != '\0') {
+        if (maxLabelW > 0.0f) {
+            drawTextWithShadowFit(buf, rx + kw + 4.0f, ry, 0.40f, textClr, label, maxLabelW, z);
+        } else {
+            drawTextWithShadow(buf, rx + kw + 4.0f, ry, 0.40f, textClr, label, z);
+        }
+    }
 }
 
 void drawReverseArrow(float cx, float cy, float targetX, float targetY, float size, u32 color, float z) {
@@ -195,9 +392,10 @@ void drawReverseArrow(float cx, float cy, float targetX, float targetY, float si
     C2D_DrawLine(w2X, w2Y, color, tipX, tipY, color, 2.2f, z + 0.0001f);
 }
 
-std::string truncateString(const std::string& str, size_t maxLen) {
-    if (str.size() <= maxLen) return str;
-    return str.substr(0, maxLen - 3) + "...";
+std::string truncateString(const std::string& str, size_t maxCodepoints) {
+    if (utf8CodepointLength(str) <= maxCodepoints) return str;
+    if (maxCodepoints <= 3) return str.substr(0, utf8PrefixByteLen(str, maxCodepoints));
+    return str.substr(0, utf8PrefixByteLen(str, maxCodepoints - 3)) + "...";
 }
 
 std::string formatScoreThousands(int score) {
@@ -223,7 +421,7 @@ void drawStatBar(C2D_TextBuf buf, float x, float y, const char* label, float val
     (void)bgClr;
     char str[32];
     std::snprintf(str, sizeof(str), "%s: %.1f", label, val);
-    drawText(buf, x, y, 0.40f, txtClr, str);
+    drawText(buf, x, y, 0.42f, txtClr, str);
 
     float barX = x + 58.0f;
     float barY = y + 3.0f;

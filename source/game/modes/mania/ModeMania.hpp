@@ -77,7 +77,6 @@ public:
     static constexpr u32 CLR_WHITE = 0xFFFFFFFF;
 
 private:
-    static void drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z = 0.85f);
     static void drawRectOutline(float x, float y, float w, float h, float thickness, u32 color, float z = 0.5f);
     static void drawRing(float x, float y, float radius, float thickness, u32 color, int segments = 24, float z = 0.5f);
 

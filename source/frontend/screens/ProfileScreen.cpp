@@ -87,11 +87,11 @@ void drawGradePill(C2D_TextBuf buf, float x, float y, float w, float h,
     u32 tagBg = Ui::withAlpha(borderClr, 45);
     C2D_DrawRectSolid(x + 2.0f, y + 2.0f, z + 0.01f, tagW, h - 4.0f, tagBg);
 
-    drawCenteredTextWithShadow(buf, x + 2.0f + tagW * 0.5f, y + 2.2f, 0.35f, borderClr, grade, z + 0.02f);
+    drawCenteredTextWithShadow(buf, x + 2.0f + tagW * 0.5f, y + h * 0.5f, 0.36f, borderClr, grade, z + 0.02f);
 
     char cntStr[16];
     std::snprintf(cntStr, sizeof(cntStr), "%d", count);
-    drawTextWithShadow(buf, x + tagW + 6.0f, y + 2.2f, 0.36f, Ui::rgba(255, 255, 255), cntStr, z + 0.02f);
+    drawTextWithShadow(buf, x + tagW + 6.0f, y + 2.0f, 0.38f, Ui::rgba(255, 255, 255), cntStr, z + 0.02f);
 }
 
 } // namespace
@@ -111,18 +111,13 @@ void runProfileScreen(AppContext& ctx) {
         return;
     }
 
-    // Auto-detección: si aún no está cargada la foto, intentar buscarla periódicamente
-    if (!ctx.profileMgr.avatarTex.loaded) {
-        static int s_autoScanTicks = 0;
-        if ((s_autoScanTicks++ % 60) == 0) {
-            ctx.profileMgr.loadAvatar();
-        }
-    }
+    // Carga perezosa única de avatar al entrar en Perfil (evita escaneo DCIM en arranque)
+    ctx.profileMgr.ensureAvatarLoaded();
 
     // Cambiar entre Mi Perfil y Rivales con L/R o Cruceta
     int totalRivals = static_cast<int>(ctx.profileMgr.rivals.size());
-    if (totalRivals > 0 && (ctx.kDown & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT))) {
-        int dir = (ctx.kDown & (KEY_R | KEY_DRIGHT)) ? 1 : -1;
+    if (totalRivals > 0 && (ctx.kNavDown & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT))) {
+        int dir = (ctx.kNavDown & (KEY_R | KEY_DRIGHT)) ? 1 : -1;
         ctx.profileMgr.selectedRivalIndex += dir;
         if (ctx.profileMgr.selectedRivalIndex >= totalRivals) {
             ctx.profileMgr.selectedRivalIndex = -1; // Vuelve a Mi Perfil
@@ -282,7 +277,7 @@ void runProfileScreen(AppContext& ctx) {
         auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
         C2D_TargetClear(curTop, Ui::rgba(10, 7, 20));
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
 
         Ui::backdrop(400.0f, 240.0f, static_cast<float>(ctx.animTick),
                      Ui::rgba(22, 14, 38), Ui::rgba(10, 6, 20), accentClr, 0.01f);
@@ -310,31 +305,31 @@ void runProfileScreen(AppContext& ctx) {
 
         // Nombre de usuario en texto claro y nítido
         std::string trName = truncateString(displayName, 14);
-        drawCenteredTextWithShadow(ctx.textBuf, cardX + 54.0f + dMii, cardY + 84.0f, 0.42f,
-                                   Ui::rgba(255, 255, 255), trName.c_str(), 0.26f);
+        drawCenteredTextWithShadowFit(ctx.textBuf, cardX + 54.0f + dMii, cardY + 86.0f, 0.42f,
+                                      Ui::rgba(255, 255, 255), trName.c_str(), 94.0f, 0.26f);
 
         // Título de rango (ej. "Rhythm Novice", "Speed Demon")
-        Ui::slantRect(cardX + 8.0f, cardY + 102.0f, 92.0f, 16.0f, -4.0f, 0.24f, Ui::withAlpha(accentClr, 200));
-        drawCenteredTextWithShadow(ctx.textBuf, cardX + 54.0f, cardY + 103.5f, 0.29f,
-                                   Ui::rgba(255, 255, 255), displayRankTitle.c_str(), 0.26f);
+        Ui::slantRect(cardX + 8.0f, cardY + 102.0f, 92.0f, 17.0f, -4.0f, 0.24f, Ui::withAlpha(accentClr, 200));
+        drawCenteredTextWithShadowFit(ctx.textBuf, cardX + 54.0f, cardY + 110.5f, 0.36f,
+                                      Ui::rgba(255, 255, 255), displayRankTitle.c_str(), 82.0f, 0.26f);
 
         // Badge secundario (separado limpiamente)
         if (isRival) {
-            Ui::slantRect(cardX + 8.0f, cardY + 124.0f, 92.0f, 15.0f, -4.0f, 0.24f, Ui::rgba(66, 144, 251, 200));
-            drawCenteredText(ctx.textBuf, cardX + 54.0f, cardY + 125.0f, 0.27f, Ui::rgba(255, 255, 255), "ENCONTRADO", 0.26f);
+            Ui::slantRect(cardX + 8.0f, cardY + 124.0f, 92.0f, 16.0f, -4.0f, 0.24f, Ui::rgba(66, 144, 251, 200));
+            drawCenteredTextFit(ctx.textBuf, cardX + 54.0f, cardY + 132.0f, 0.36f, Ui::rgba(255, 255, 255), "ENCONTRADO", 82.0f, 0.26f);
         } else {
             char lvlBuf[24];
             int lvl = 1 + static_cast<int>(std::sqrt(displayPP * 0.5f));
             std::snprintf(lvlBuf, sizeof(lvlBuf), "Nivel %d", lvl);
-            Ui::slantRect(cardX + 8.0f, cardY + 124.0f, 92.0f, 15.0f, -4.0f, 0.24f, Ui::rgba(45, 38, 65, 200));
-            drawCenteredText(ctx.textBuf, cardX + 54.0f, cardY + 125.0f, 0.28f, Ui::rgba(210, 205, 230), lvlBuf, 0.26f);
+            Ui::slantRect(cardX + 8.0f, cardY + 124.0f, 92.0f, 16.0f, -4.0f, 0.24f, Ui::rgba(45, 38, 65, 200));
+            drawCenteredTextFit(ctx.textBuf, cardX + 54.0f, cardY + 132.0f, 0.36f, Ui::rgba(210, 205, 230), lvlBuf, 82.0f, 0.26f);
         }
 
         // ---------------------------------------------------------------------
         // COLUMNA 2: MEDALLAS DE RANGOS (SS/S Plata y Oro, A, B, C, D) (x: 112..234)
         // ---------------------------------------------------------------------
         float pillW = 56.0f;
-        float pillH = 17.0f;
+        float pillH = 18.0f;
         float colX1 = cardX + 110.0f;
         float colX2 = colX1 + pillW + 6.0f;
         float startPillY = cardY + 10.0f;
@@ -362,55 +357,55 @@ void runProfileScreen(AppContext& ctx) {
         float statsX = cardX + 238.0f + dStats;
         float statsY = cardY + 9.0f;
 
-        Ui::panel(statsX, statsY, 132.0f, 35.0f, 0.22f, Ui::rgba(20, 14, 32, 220), accentClr);
-        drawText(ctx.textBuf, statsX + 8.0f, statsY + 3.0f, 0.27f, Ui::rgba(165, 160, 190), "PERFORMANCE", 0.24f);
+        Ui::panel(statsX, statsY, 132.0f, 36.0f, 0.22f, Ui::rgba(20, 14, 32, 220), accentClr);
+        drawTextFit(ctx.textBuf, statsX + 8.0f, statsY + 2.0f, 0.36f, Ui::rgba(165, 160, 190), "PERFORMANCE", 118.0f, 0.24f);
         char ppBuf[32];
         std::snprintf(ppBuf, sizeof(ppBuf), "%.1f pp", displayPP);
-        drawTextWithShadow(ctx.textBuf, statsX + 8.0f, statsY + 14.5f, 0.44f, Ui::rgba(56, 210, 255), ppBuf, 0.25f);
+        drawTextWithShadowFit(ctx.textBuf, statsX + 8.0f, statsY + 15.0f, 0.44f, Ui::rgba(56, 210, 255), ppBuf, 118.0f, 0.25f);
 
-        float myY = statsY + 42.0f;
+        float myY = statsY + 43.0f;
         char accBuf[32];
         std::snprintf(accBuf, sizeof(accBuf), "Precision:  %.2f%%", displayAcc);
-        drawTextWithShadow(ctx.textBuf, statsX + 4.0f, myY, 0.33f, Ui::rgba(235, 235, 250), accBuf, 0.25f);
+        drawTextWithShadowFit(ctx.textBuf, statsX + 4.0f, myY, 0.36f, Ui::rgba(235, 235, 250), accBuf, 126.0f, 0.25f);
 
         char playBuf[32];
         std::snprintf(playBuf, sizeof(playBuf), "Partidas:   %d", totalPlays);
-        drawTextWithShadow(ctx.textBuf, statsX + 4.0f, myY + 15.0f, 0.33f, Ui::rgba(235, 235, 250), playBuf, 0.25f);
+        drawTextWithShadowFit(ctx.textBuf, statsX + 4.0f, myY + 15.0f, 0.36f, Ui::rgba(235, 235, 250), playBuf, 126.0f, 0.25f);
 
         char comboBuf[32];
         std::snprintf(comboBuf, sizeof(comboBuf), "Max Combo:  %dx", maxCombo);
-        drawTextWithShadow(ctx.textBuf, statsX + 4.0f, myY + 30.0f, 0.33f, Ui::rgba(255, 210, 50), comboBuf, 0.25f);
+        drawTextWithShadowFit(ctx.textBuf, statsX + 4.0f, myY + 30.0f, 0.36f, Ui::rgba(255, 210, 50), comboBuf, 126.0f, 0.25f);
 
         // ---------------------------------------------------------------------
         // PANEL INFERIOR: MEJOR CANCIÓN (TOP PLAY)
         // ---------------------------------------------------------------------
         float botY = cardY + 158.0f;
         Ui::panel(cardX + 6.0f, botY, cardW - 12.0f, 44.0f, 0.23f, Ui::rgba(18, 13, 28, 235), accentClr);
-        drawText(ctx.textBuf, cardX + 14.0f, botY + 4.0f, 0.28f, accentClr, "MEJOR RECORD (TOP SONG):", 0.25f);
+        drawTextFit(ctx.textBuf, cardX + 14.0f, botY + 3.0f, 0.36f, accentClr, "MEJOR RECORD (TOP SONG):", 340.0f, 0.25f);
 
         if (!topSongTitle.empty()) {
             std::string mapName = truncateString(topSongTitle, 24);
-            drawTextWithShadow(ctx.textBuf, cardX + 14.0f, botY + 20.0f, 0.38f, Ui::rgba(255, 255, 255), mapName.c_str(), 0.25f);
+            drawTextWithShadowFit(ctx.textBuf, cardX + 14.0f, botY + 20.0f, 0.38f, Ui::rgba(255, 255, 255), mapName.c_str(), 196.0f, 0.25f);
 
             char scBuf[32];
             std::snprintf(scBuf, sizeof(scBuf), "%'d pts", topSongScore);
-            drawTextWithShadow(ctx.textBuf, cardX + 215.0f, botY + 20.0f, 0.38f, Ui::rgba(56, 210, 255), scBuf, 0.25f);
+            drawTextWithShadowFit(ctx.textBuf, cardX + 215.0f, botY + 20.0f, 0.38f, Ui::rgba(56, 210, 255), scBuf, 114.0f, 0.25f);
 
             u32 gClr = getScoreGradeColor(topSongGrade, ctx.clrCursor);
             if (topSongGrade == "SSH" || topSongGrade == "SH") gClr = Ui::rgba(220, 230, 245);
-            drawCenteredTextWithShadow(ctx.textBuf, cardX + 348.0f, botY + 20.0f, 0.44f, gClr, topSongGrade.c_str(), 0.25f);
+            drawCenteredTextWithShadow(ctx.textBuf, cardX + 348.0f, botY + 26.0f, 0.44f, gClr, topSongGrade.c_str(), 0.25f);
         } else {
-            drawText(ctx.textBuf, cardX + 14.0f, botY + 20.0f, 0.34f, Ui::rgba(150, 145, 175), "Juega una cancion para registrar tu primer record local!", 0.25f);
+            drawTextFit(ctx.textBuf, cardX + 14.0f, botY + 20.0f, 0.36f, Ui::rgba(150, 145, 175), "Juega una cancion para registrar tu primer record local!", 340.0f, 0.25f);
         }
 
         // Toast de notificación
         if (s_toastTimer > 0) {
-            float tw = 250.0f;
+            float tw = 260.0f;
             float th = 24.0f;
             float tx = 200.0f - tw * 0.5f;
             float ty = 204.0f;
             Ui::panel(tx, ty, tw, th, 0.80f, Ui::rgba(14, 10, 24, 250), Ui::rgba(85, 221, 119));
-            drawCenteredTextWithShadow(ctx.textBuf, 200.0f, ty + 5.0f, 0.34f, Ui::rgba(255, 255, 255), s_toastMessage.c_str(), 0.85f);
+            drawCenteredTextWithShadowFit(ctx.textBuf, 200.0f, ty + th * 0.5f, 0.36f, Ui::rgba(255, 255, 255), s_toastMessage.c_str(), tw - 14.0f, 0.85f);
         }
     }
 
@@ -418,19 +413,19 @@ void runProfileScreen(AppContext& ctx) {
     // PANTALLA INFERIOR (320x240, Táctil)
     // =========================================================================
     C2D_TargetClear(ctx.bottomScreen, Ui::rgba(10, 6, 20));
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
 
     Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick),
                  Ui::rgba(18, 12, 30), Ui::rgba(10, 6, 20), accentClr, 0.01f);
 
     Ui::panel(8.0f, 6.0f, 304.0f, 26.0f, 0.20f, Ui::rgba(20, 14, 32, 230), accentClr);
-    drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 9.0f, 0.38f, Ui::rgba(255, 255, 255), "PERFIL & STREETPASS", 0.25f);
+    drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 19.0f, 0.40f, Ui::rgba(255, 255, 255), "PERFIL & STREETPASS", 288.0f, 0.25f);
 
     if (s_showQr) {
         std::string qrStr = ctx.profileMgr.generateQrString();
         renderQrCode(qrStr.c_str(), 110.0f, 38.0f, 96.0f);
-        drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 144.0f, 0.34f, Ui::rgba(255, 255, 255), "Escanea con la camara de tu movil", 0.25f);
-        drawCenteredText(ctx.textBuf, 160.0f, 160.0f, 0.28f, Ui::rgba(160, 155, 185), qrStr.c_str(), 0.25f);
+        drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 146.0f, 0.36f, Ui::rgba(255, 255, 255), "Escanea con la camara de tu movil", 292.0f, 0.25f);
+        drawCenteredTextFit(ctx.textBuf, 160.0f, 162.0f, 0.34f, Ui::rgba(160, 155, 185), qrStr.c_str(), 292.0f, 0.25f);
     } else {
         Ui::panel(12.0f, 36.0f, 296.0f, 94.0f, 0.20f, Ui::rgba(20, 14, 34, 220), accentClr);
 
@@ -440,7 +435,7 @@ void runProfileScreen(AppContext& ctx) {
         } else {
             std::snprintf(cardHeader, sizeof(cardHeader), "Rival StreetPass (%s)", displayName.c_str());
         }
-        drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 42.0f, 0.38f, accentClr, cardHeader, 0.25f);
+        drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 48.0f, 0.39f, accentClr, cardHeader, 284.0f, 0.25f);
 
         if (!ctx.profileMgr.avatarPath.empty()) {
             std::string dispFname = ctx.profileMgr.avatarPath;
@@ -448,25 +443,25 @@ void runProfileScreen(AppContext& ctx) {
             if (slashPos != std::string::npos) dispFname = dispFname.substr(slashPos + 1);
             char okBuf[64];
             std::snprintf(okBuf, sizeof(okBuf), "● Foto de Mii cargada: %s", dispFname.c_str());
-            drawCenteredText(ctx.textBuf, 160.0f, 60.0f, 0.28f, Ui::rgba(85, 221, 119), okBuf, 0.25f);
+            drawCenteredTextFit(ctx.textBuf, 160.0f, 65.0f, 0.36f, Ui::rgba(85, 221, 119), okBuf, 284.0f, 0.25f);
         } else {
-            drawCenteredText(ctx.textBuf, 160.0f, 60.0f, 0.28f, Ui::rgba(255, 210, 50), "Editor de Mii -> Opciones -> Guardar como imagen", 0.25f);
+            drawCenteredTextFit(ctx.textBuf, 160.0f, 65.0f, 0.36f, Ui::rgba(255, 210, 50), "Editor de Mii -> Opciones -> Guardar como imagen", 284.0f, 0.25f);
         }
 
-        drawCenteredText(ctx.textBuf, 160.0f, 78.0f, 0.29f, Ui::rgba(215, 215, 235),
-                         "Guarda tu Outbox para intercambiar con otras consolas", 0.25f);
+        drawCenteredTextFit(ctx.textBuf, 160.0f, 82.0f, 0.36f, Ui::rgba(215, 215, 235),
+                            "Guarda tu Outbox para intercambiar con otras consolas", 284.0f, 0.25f);
 
         if (totalRivals > 0) {
             char rivMsg[64];
             std::snprintf(rivMsg, sizeof(rivMsg), "[L / R] Cambiar Rival (Tienes %d guardado%s)", totalRivals, totalRivals > 1 ? "s" : "");
-            drawCenteredText(ctx.textBuf, 160.0f, 95.0f, 0.30f, Ui::rgba(56, 210, 255), rivMsg, 0.25f);
+            drawCenteredTextFit(ctx.textBuf, 160.0f, 99.0f, 0.36f, Ui::rgba(56, 210, 255), rivMsg, 284.0f, 0.25f);
         } else {
-            drawCenteredText(ctx.textBuf, 160.0f, 95.0f, 0.28f, Ui::rgba(150, 145, 175),
-                             "Cruza tu 3DS con otros jugadores para recibir tarjetas", 0.25f);
+            drawCenteredTextFit(ctx.textBuf, 160.0f, 99.0f, 0.36f, Ui::rgba(150, 145, 175),
+                                "Cruza tu 3DS con otros jugadores para recibir tarjetas", 284.0f, 0.25f);
         }
 
-        drawCenteredText(ctx.textBuf, 160.0f, 112.0f, 0.27f, Ui::rgba(255, 205, 55),
-                         "[SELECT o Tocar panel] Elegir Mii de tu consola", 0.25f);
+        drawCenteredTextFit(ctx.textBuf, 160.0f, 116.0f, 0.36f, Ui::rgba(255, 205, 55),
+                            "[SELECT o Tocar panel] Elegir Mii de tu consola", 284.0f, 0.25f);
     }
 
     float bW = 142.0f;
@@ -496,7 +491,7 @@ void runProfileScreen(AppContext& ctx) {
 
     if (s_needExportImage) {
         s_needExportImage = false;
-        if (ctx.profileMgr.exportCardImage()) {
+        if (ctx.profileMgr.exportCardImage("", ctx.settings.flipScreen)) {
             s_toastMessage = "Guardado en SD y Camara 3DS!";
             s_toastTimer = 140;
             ctx.audio.playHitSound(2);

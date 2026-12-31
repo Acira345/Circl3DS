@@ -613,6 +613,47 @@ enum StringId {
     STR_SET_TAB_GAME,
     STR_SET_TAB_VISUAL,
 
+    // Issue #12: Screen Orientation (180° flip)
+    STR_SET_ORIENTATION,
+    STR_SET_ORIENTATION_DESC,
+    STR_ORIENT_NORMAL,
+    STR_ORIENT_FLIPPED,
+
+    // Issue #10: Readable Font Scale
+    STR_SET_FONT_SCALE,
+    STR_SET_FONT_SCALE_DESC,
+    STR_FONT_COMPACT,
+    STR_FONT_NORMAL,
+    STR_FONT_LARGE,
+
+    // Issue #11: Online Server Config & Diagnostics
+    STR_SET_ONLINE_HOST,
+    STR_SET_ONLINE_HOST_DESC,
+    STR_SET_ONLINE_PORT,
+    STR_SET_ONLINE_PORT_DESC,
+    STR_MULTI_EDIT_SERVER,
+    STR_MULTI_SERVER_UNCONFIGURED,
+    STR_MULTI_ERR_NO_WIFI,
+    STR_MULTI_ERR_DNS,
+    STR_MULTI_ERR_SOCKET,
+    STR_MULTI_ERR_ROOM_FULL,
+    STR_MULTI_ERR_CONNECT,
+    STR_MULTI_SERVER_ONLINE_FMT,
+    STR_MULTI_SERVER_OFFLINE,
+
+    // Direct 3DS Song Downloader
+    STR_DIRECT_TITLE,
+    STR_DIRECT_BTN_OPEN,
+    STR_DIRECT_SEARCH,
+    STR_DIRECT_ENTER_ID,
+    STR_DIRECT_DOWNLOADING,
+    STR_DIRECT_EXTRACTING,
+    STR_DIRECT_CANCELLED,
+    STR_DIRECT_NO_WIFI,
+    STR_DIRECT_MIRROR_ERR,
+    STR_DIRECT_INSTALLED,
+    STR_DIRECT_WIFI_FALLBACK,
+
     STR_COUNT
 };
 
@@ -647,7 +688,10 @@ inline AppLanguage detectConsoleLanguage() {
     u8 countryId = 0;
     if (R_SUCCEEDED(cfguInit())) {
         CFGU_GetSystemLanguage(&sysLang);
-        CFGU_GetConfigInfoBlk2(1, 0x000B0000, &countryId);
+        u8 countryInfo[4] = {0, 0, 0, 0};
+        if (R_SUCCEEDED(CFGU_GetConfigInfoBlk2(4, 0x000B0000, countryInfo))) {
+            countryId = countryInfo[3];
+        }
         cfguExit();
     }
     if (sysLang == CFG_LANGUAGE_ES) {

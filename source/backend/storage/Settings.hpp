@@ -31,6 +31,7 @@ struct GameSettings {
     // playOnBottomScreen = false -> Modo Tableta PC (los circulos aparecen arriba y la pantalla inferior es el area de tablet)
     bool playOnBottomScreen = true;
     bool tapWithStylus      = true;
+    bool flipScreen         = false; // Volteo de pantalla 180° (Issue #12)
 
     // Mapeo de botones físicos personalizables (libctru key masks)
     // osu!standard
@@ -75,13 +76,14 @@ struct GameSettings {
     bool beatmapHitsounds = true; // Hitsounds propios de la carpeta del beatmap (si existen)
     bool showPlayfieldBorder = false; // Cuadro / Marco blanco del playfield (Safe Area)
     bool showFps        = true; // Mostrar contador de FPS y ms al estilo osu!
+    int fontScaleMode   = 1;    // 0: Compact, 1: Normal/Readable, 2: Large (Issue #10)
     int taikoBgMode = 0; // 0: Festivo (Arcade / Bailarines), 1: Imagen Beatmap, 2: Video Beatmap
     int multiDlOption = 1; // 0: Solo Nivel (.osu + Audio), 1: Nivel + Fondo (Recomendado)
     // Multijugador Online Relay Server
     std::string onlineServerHost = "127.0.0.1";
     uint16_t onlineServerPort    = 34567;
     uint32_t activeMods = 0;
-    int language = -1; // -1: autodetect from 3DS system, 0: ES, 1: EN, 2: RU, 3: PL
+    int language = -1; // -1: autodetect from 3DS system, 0: ES, 1: EN, 2: RU, 3: PL, 4: DE
 
     const char* getLanguageName() const {
         return Localization::getLanguageName(language);
@@ -261,6 +263,13 @@ struct GameSettings {
         }
     }
 
+    static std::string trimWhitespace(const std::string& s) {
+        size_t start = s.find_first_not_of(" \t\r\n");
+        if (start == std::string::npos) return "";
+        size_t end = s.find_last_not_of(" \t\r\n");
+        return s.substr(start, end - start + 1);
+    }
+
     void clampValues() {
         tabletScale = std::max(0.30f, std::min(1.00f, tabletScale));
 
@@ -276,6 +285,22 @@ struct GameSettings {
         cursorScale   = std::max(0.5f, std::min(2.0f, cursorScale));
         bgDim         = std::max(20, std::min(100, bgDim));
         taikoBgMode   = std::max(0, std::min(2, taikoBgMode));
+        fontScaleMode = std::max(0, std::min(2, fontScaleMode));
+        multiDlOption = (multiDlOption != 0) ? 1 : 0;
+
+        onlineServerHost = trimWhitespace(onlineServerHost);
+        onlineServerHost.erase(
+            std::remove_if(onlineServerHost.begin(), onlineServerHost.end(),
+                [](unsigned char c) { return c <= 32 || c >= 127; }),
+            onlineServerHost.end()
+        );
+        if (onlineServerHost.empty()) {
+            onlineServerHost = "127.0.0.1";
+        }
+        if (onlineServerPort == 0) {
+            onlineServerPort = 34567;
+        }
+
         if (skinIndex < 0) skinIndex = 0;
         if (gameMode < MODE_STD || gameMode > MODE_MANIA) gameMode = MODE_STD;
         if (keyOsuK1 == 0) keyOsuK1 = KEY_A | KEY_X | KEY_L | KEY_DLEFT;
@@ -405,7 +430,7 @@ struct GameSettings {
     bool load(const std::string& path = "sdmc:/3ds/circl3ds/settings.cfg") {
         std::string actualPath = path;
         std::ifstream f(actualPath.c_str());
-        if (!f.is_open()) {
+        if (!f.is_open() && path == "sdmc:/3ds/circl3ds/settings.cfg") {
             actualPath = "sdmc:/3ds/osu-3ds/settings.cfg";
             f.open(actualPath.c_str());
         }
@@ -416,16 +441,27 @@ struct GameSettings {
 
         std::string line;
         while (std::getline(f, line)) {
+            if (line.size() >= 3 &&
+                static_cast<unsigned char>(line[0]) == 0xEF &&
+                static_cast<unsigned char>(line[1]) == 0xBB &&
+                static_cast<unsigned char>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+                line.pop_back();
+            }
             size_t eq = line.find('=');
             if (eq == std::string::npos) continue;
-            std::string key = line.substr(0, eq);
-            std::string val = line.substr(eq + 1);
+            std::string key = trimWhitespace(line.substr(0, eq));
+            if (key.empty() || key[0] == '#' || key[0] == ';') continue;
+            std::string val = trimWhitespace(line.substr(eq + 1));
 
             if (key == "tabletScale")             tabletScale        = std::strtof(val.c_str(), nullptr);
             else if (key == "tabletCenterX")      tabletCenterX      = std::strtof(val.c_str(), nullptr);
             else if (key == "tabletCenterY")      tabletCenterY      = std::strtof(val.c_str(), nullptr);
             else if (key == "playOnBottomScreen") playOnBottomScreen = (std::atoi(val.c_str()) != 0);
             else if (key == "tapWithStylus")      tapWithStylus      = (std::atoi(val.c_str()) != 0);
+            else if (key == "flipScreen")         flipScreen         = (std::atoi(val.c_str()) != 0);
             else if (key == "musicVolume")        musicVolume        = std::atoi(val.c_str());
             else if (key == "sfxVolume")          sfxVolume          = std::atoi(val.c_str());
             else if (key == "audioOffsetMs")      audioOffsetMs      = std::atoi(val.c_str());
@@ -440,10 +476,14 @@ struct GameSettings {
             else if (key == "beatmapHitsounds")   beatmapHitsounds   = (std::atoi(val.c_str()) != 0);
             else if (key == "showPlayfieldBorder") showPlayfieldBorder = (std::atoi(val.c_str()) != 0);
             else if (key == "showFps")            showFps            = (std::atoi(val.c_str()) != 0);
+            else if (key == "fontScaleMode")      fontScaleMode      = std::atoi(val.c_str());
             else if (key == "taikoBgMode")        taikoBgMode        = std::atoi(val.c_str());
             else if (key == "multiDlOption")      multiDlOption      = std::atoi(val.c_str());
-            else if (key == "onlineServerHost") onlineServerHost   = val;
-            else if (key == "onlineServerPort") onlineServerPort   = static_cast<uint16_t>(std::atoi(val.c_str()));
+            else if (key == "onlineServerHost")   onlineServerHost   = val;
+            else if (key == "onlineServerPort") {
+                long p = std::strtol(val.c_str(), nullptr, 10);
+                onlineServerPort = (p >= 1 && p <= 65535) ? static_cast<uint16_t>(p) : static_cast<uint16_t>(34567);
+            }
             else if (key == "language")           language           = std::atoi(val.c_str());
             else if (key == "activeMods")         activeMods         = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
             else if (key == "gameMode")           gameMode           = std::atoi(val.c_str());
@@ -475,7 +515,13 @@ struct GameSettings {
         clampValues();
         keyTaikoDon = keyTaikoDonLeft | keyTaikoDonRight;
         keyTaikoKatsu = keyTaikoKatsuLeft | keyTaikoKatsuRight;
-        OszExtractor::ensureDirectoryRecursive("sdmc:/3ds/circl3ds");
+        size_t lastSlash = path.find_last_of("/\\");
+        if (lastSlash != std::string::npos && lastSlash > 0) {
+            std::string parentDir = path.substr(0, lastSlash);
+            if (!(parentDir.size() >= 2 && parentDir.back() == ':')) {
+                OszExtractor::ensureDirectoryRecursive(parentDir);
+            }
+        }
         std::ofstream f(path.c_str(), std::ios::trunc);
         if (!f.is_open()) return false;
 
@@ -484,6 +530,7 @@ struct GameSettings {
         f << "tabletCenterY="      << tabletCenterY << "\n";
         f << "playOnBottomScreen=" << (playOnBottomScreen ? 1 : 0) << "\n";
         f << "tapWithStylus="      << (tapWithStylus ? 1 : 0) << "\n";
+        f << "flipScreen="         << (flipScreen ? 1 : 0) << "\n";
         f << "musicVolume="        << musicVolume << "\n";
         f << "sfxVolume="          << sfxVolume << "\n";
         f << "audioOffsetMs="      << audioOffsetMs << "\n";
@@ -498,6 +545,7 @@ struct GameSettings {
         f << "beatmapHitsounds="   << (beatmapHitsounds ? 1 : 0) << "\n";
         f << "showPlayfieldBorder="<< (showPlayfieldBorder ? 1 : 0) << "\n";
         f << "showFps="            << (showFps ? 1 : 0) << "\n";
+        f << "fontScaleMode="      << fontScaleMode << "\n";
         f << "taikoBgMode="        << taikoBgMode << "\n";
         f << "multiDlOption="      << multiDlOption << "\n";
         f << "onlineServerHost="  << onlineServerHost << "\n";
@@ -522,6 +570,7 @@ struct GameSettings {
         f << "keyManiaCol2="       << keyManiaCol2 << "\n";
         f << "keyManiaCol3="       << keyManiaCol3 << "\n";
         f << "keyManiaCol4="       << keyManiaCol4 << "\n";
-        return true;
+        f.flush();
+        return f.good();
     }
 };

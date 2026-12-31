@@ -82,6 +82,7 @@ struct AppContext {
     ModeCatch catchEngine;
     AudioPlayer audio;
     WifiServer wifiServer;
+    DirectDownloadManager directDl;
     MultiplayerManager multiMgr;
     ProfileManager profileMgr;
     AppUpdater updater;
@@ -162,7 +163,9 @@ struct AppContext {
     AppState appState = STATE_MAIN_MENU;
     AppState settingsReturnState = STATE_MAIN_MENU;
     AppState wifiReturnState = STATE_MAIN_MENU;
+    AppState directReturnState = STATE_MAIN_MENU;
     AppState lastAppState = STATE_MAIN_MENU;
+    bool settingsLoaded = false;
     float screenFade = 1.0f;
 
     int mainMenuOption = 0;
@@ -283,6 +286,7 @@ struct AppContext {
     bool stereoEnabledState = false;
     int analogNavCooldown = 0;
     u32 kDown = 0;
+    u32 kNavDown = 0; // Igual a kDown, pero con D-Pad invertido cuando settings.flipScreen == true (solo menús)
     u32 kHeld = 0;
     u32 kUp   = 0;
     circlePosition cpad = {0, 0};
@@ -295,13 +299,34 @@ struct AppContext {
     bool touchJustUp   = false;
 
     const SkinProfile& getActiveSkin() const {
-        return skinMgr.skins[settings.skinIndex % skinMgr.skins.size()];
+        return skinMgr.getSkinSafe(settings.skinIndex);
+    }
+
+    inline void beginTopScene(C3D_RenderTarget* target) const {
+        C2D_SceneBegin(target);
+        C2D_ViewReset();
+        if (settings.flipScreen) {
+            C2D_ViewTranslate(400.0f, 240.0f);
+            C2D_ViewScale(-1.0f, -1.0f);
+        }
+    }
+
+    inline void beginBottomScene() const {
+        C2D_SceneBegin(bottomScreen);
+        C2D_ViewReset();
+        if (settings.flipScreen) {
+            C2D_ViewTranslate(320.0f, 240.0f);
+            C2D_ViewScale(-1.0f, -1.0f);
+        }
     }
 
     // Ciclo de vida y utilidades compartidas
-    void init();
+    bool init();
+    void runDeferredStartupTasks();
     void beginFrame();
     void shutdown();
+
+    bool editTextWithSwkbd(std::string& value, size_t maxLen, const char* hint, SwkbdType type = SWKBD_TYPE_WESTERN);
 
     void applyActiveSkinAudio();
     void spawnParticles(float osuX, float osuY, u32 color, int count, float minSpd, float maxSpd, float baseSize, int maxLifeFrames);

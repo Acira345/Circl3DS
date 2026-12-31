@@ -173,6 +173,39 @@ void resetSongSelectScroll() {
 
 void runSongSelectScreen(AppContext& ctx) {
     ctx.audio.update();
+    if (ctx.multiMgr.inMultiplayer) {
+        ctx.multiMgr.update(false);
+        if (!ctx.multiMgr.inMultiplayer) {
+            ctx.multiMgr.startBrowser(ctx.sysUser);
+            ctx.appState = STATE_MULTI_BROWSER;
+            return;
+        }
+    }
+
+    auto selectOrStartCurrent = [&]() -> bool {
+        if (ctx.songMgr.sets.empty()) return false;
+        if (ctx.multiMgr.inMultiplayer) {
+            const auto& s = ctx.songMgr.sets[ctx.selectedSet];
+            if (!s.difficulties.empty()) {
+                int dIdx = std::max(0, std::min(ctx.selectedDiff, static_cast<int>(s.difficulties.size()) - 1));
+                const auto& d = s.difficulties[dIdx];
+                QueuedBeatmap qm(s.title, s.artist, d.version, d.creator, s.folderPath, d.osuPath, d.audioPath, d.starRating, d.getBPM(), 90, ctx.multiMgr.localSlot);
+                if (ctx.multiMgr.isHost()) {
+                    ctx.multiMgr.hostChangingSong = false;
+                    if (ctx.multiPickerAction == PICKER_ACTION_QUEUE) ctx.multiMgr.enqueueBeatmap(qm);
+                    else ctx.multiMgr.setActiveBeatmap(qm);
+                } else {
+                    ctx.multiMgr.requestQueueMap(qm);
+                }
+                ctx.audio.playHitSound(2);
+                ctx.appState = STATE_MULTI_LOBBY;
+                return true;
+            }
+            return false;
+        }
+        ctx.startSelectedBeatmap();
+        return true;
+    };
 
     auto autoSelectDiffForMode = [&](int targetMode) {
         if (!ctx.songMgr.sets.empty()) {
@@ -207,7 +240,7 @@ void runSongSelectScreen(AppContext& ctx) {
             setItm.setIdx = s;
             setItm.diffIdx = 0;
             setItm.y = curListY;
-            setItm.h = isSelSet ? 40.0f : 38.0f;
+            setItm.h = isSelSet ? 44.0f : 42.0f;
             items.push_back(setItm);
             curListY += setItm.h + 4.0f;
 
@@ -220,7 +253,7 @@ void runSongSelectScreen(AppContext& ctx) {
                     diffItm.setIdx = s;
                     diffItm.diffIdx = d;
                     diffItm.y = curListY;
-                    diffItm.h = 26.0f;
+                    diffItm.h = 30.0f;
                     items.push_back(diffItm);
                     curListY += diffItm.h + 3.0f;
                 }
@@ -398,8 +431,8 @@ void runSongSelectScreen(AppContext& ctx) {
         if (!ctx.songMgr.sets.empty()) {
             int numSets = static_cast<int>(ctx.songMgr.sets.size());
             int setDelta = 0;
-            if (ctx.kDown & (KEY_DUP | KEY_L))   setDelta = -1;
-            if (ctx.kDown & (KEY_DDOWN | KEY_R)) setDelta = +1;
+            if ((ctx.kNavDown & KEY_DUP) || (ctx.kDown & KEY_L))   setDelta = -1;
+            if ((ctx.kNavDown & KEY_DDOWN) || (ctx.kDown & KEY_R)) setDelta = +1;
             if (setDelta != 0) {
                 ctx.selectedSet = (ctx.selectedSet + setDelta + numSets) % numSets;
                 ctx.selectedDiff = 0;
@@ -641,8 +674,8 @@ void runSongSelectScreen(AppContext& ctx) {
 
             if (numRecs > 0) {
                 int recDelta = 0;
-                if (ctx.kDown & (KEY_DUP | KEY_L))   recDelta = -1;
-                if (ctx.kDown & (KEY_DDOWN | KEY_R)) recDelta = +1;
+                if ((ctx.kNavDown & KEY_DUP) || (ctx.kDown & KEY_L))   recDelta = -1;
+                if ((ctx.kNavDown & KEY_DDOWN) || (ctx.kDown & KEY_R)) recDelta = +1;
                 if (recDelta == 0 && ctx.analogNavCooldown == 0) {
                     if (ctx.cstick.dy > 45 || ctx.cpad.dy > 65) {
                         recDelta = -1;
@@ -674,8 +707,8 @@ void runSongSelectScreen(AppContext& ctx) {
         } else if (!ctx.songMgr.sets.empty()) {
             int numSets = static_cast<int>(ctx.songMgr.sets.size());
             int navDir = 0;
-            if (ctx.kDown & KEY_DUP)   navDir = -1;
-            if (ctx.kDown & KEY_DDOWN) navDir = +1;
+            if (ctx.kNavDown & KEY_DUP)   navDir = -1;
+            if (ctx.kNavDown & KEY_DDOWN) navDir = +1;
 
             if (navDir == 0 && ctx.analogNavCooldown == 0) {
                 if (ctx.cstick.dy > 45 || ctx.cpad.dy > 65) {
@@ -776,8 +809,8 @@ void runSongSelectScreen(AppContext& ctx) {
             int numDiffs = static_cast<int>(curSet.difficulties.size());
             if (numDiffs > 0) {
                 int diffDelta = 0;
-                if (ctx.kDown & KEY_DLEFT)  diffDelta = -1;
-                if (ctx.kDown & KEY_DRIGHT) diffDelta = +1;
+                if (ctx.kNavDown & KEY_DLEFT)  diffDelta = -1;
+                if (ctx.kNavDown & KEY_DRIGHT) diffDelta = +1;
                 if (diffDelta != 0) {
                     s_cardExpanded = true;
                     s_focusOnDiff = true;
@@ -803,28 +836,7 @@ void runSongSelectScreen(AppContext& ctx) {
                     ctx.audio.playHitSound(0);
                     rebuildCarouselItems();
                 } else {
-                    // ¡En dificultad seleccionada: ahora sí juega!
-                    if (ctx.multiMgr.inMultiplayer) {
-                        const auto& s = ctx.songMgr.sets[ctx.selectedSet];
-                        if (!s.difficulties.empty()) {
-                            int dIdx = std::max(0, std::min(ctx.selectedDiff, static_cast<int>(s.difficulties.size()) - 1));
-                            const auto& d = s.difficulties[dIdx];
-                            QueuedBeatmap qm(s.title, s.artist, d.version, d.creator, s.folderPath, d.osuPath, d.audioPath, d.starRating, d.getBPM(), 90, ctx.multiMgr.localSlot);
-                            if (ctx.multiMgr.isHost()) {
-                                ctx.multiMgr.hostChangingSong = false;
-                                if (ctx.multiPickerAction == PICKER_ACTION_QUEUE) ctx.multiMgr.enqueueBeatmap(qm);
-                                else ctx.multiMgr.setActiveBeatmap(qm);
-                            } else {
-                                ctx.multiMgr.requestQueueMap(qm);
-                            }
-                            ctx.audio.playHitSound(2);
-                            ctx.appState = STATE_MULTI_LOBBY;
-                            return;
-                        }
-                    } else {
-                        ctx.startSelectedBeatmap();
-                        return;
-                    }
+                    if (selectOrStartCurrent()) return;
                 }
             }
         }
@@ -891,9 +903,17 @@ void runSongSelectScreen(AppContext& ctx) {
                     ctx.audio.playHitSound(2);
                     ctx.updateSongPreview();
                 } else if (ctx.touch.px >= 256 && ctx.touch.px <= 318) { // JUGAR / Botón circular osu!
-                    ctx.startSelectedBeatmap();
-                    return;
+                    if (selectOrStartCurrent()) return;
                 }
+            }
+            // Empty state: Direct Download button
+            else if (items.empty() && !ctx.multiMgr.inMultiplayer &&
+                     ctx.touch.px >= 45.0f && ctx.touch.px <= 275.0f &&
+                     ctx.touch.py >= 142.0f && ctx.touch.py <= 178.0f) {
+                ctx.directReturnState = STATE_SONG_SELECT;
+                ctx.audio.playHitSound(2);
+                ctx.appState = STATE_DIRECT_DOWNLOAD;
+                return;
             }
             // 3. Área del carrusel: Iniciar arrastre fluido con lápiz táctil
             else if (ctx.touch.py >= 28 && ctx.touch.py < 198 && !ctx.songMgr.sets.empty()) {
@@ -945,9 +965,7 @@ void runSongSelectScreen(AppContext& ctx) {
                                 }
                             } else if (itm.type == CarouselItem::DIFF) {
                                 if (itm.diffIdx == ctx.selectedDiff && s_focusOnDiff) {
-                                    // Tocar de nuevo la dificultad activa: ¡ahora sí juega!
-                                    ctx.startSelectedBeatmap();
-                                    return;
+                                    if (selectOrStartCurrent()) return;
                                 } else {
                                     ctx.selectedDiff = itm.diffIdx;
                                     s_focusOnDiff = true;
@@ -985,7 +1003,7 @@ void runSongSelectScreen(AppContext& ctx) {
         auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
         C2D_TargetClear(curTop, Ui::rgba(12, 8, 26));
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
 
         if (ctx.modMenuOpen) {
             std::string title = "";
@@ -1071,11 +1089,11 @@ void runSongSelectScreen(AppContext& ctx) {
                 // Vista limpia: solo una pastilla flotante sutil abajo a la izquierda para admirar el fondo
                 float dClean = depthShift(2.0f);
                 Ui::panel(12.0f + dClean, 162.0f, 376.0f, 44.0f, 0.25f, Ui::rgba(14, 10, 24, 115), pinkAccent);
-                drawTextWithShadow(ctx.textBuf, 22.0f + dClean, 166.0f, 0.50f, ctx.clrWhite,
-                                   truncateString(curSet.title, 28).c_str(), 0.30f);
-                std::string cleanSub = truncateString(curSet.artist, 24) + "  •  [" + truncateString(diff.version, 16) + "]";
-                drawTextWithShadow(ctx.textBuf, 22.0f + dClean, 185.0f, 0.38f, Ui::rgba(220, 215, 240),
-                                   cleanSub.c_str(), 0.30f);
+                drawTextWithShadowFit(ctx.textBuf, 22.0f + dClean, 166.0f, 0.50f, ctx.clrWhite,
+                                      curSet.title.c_str(), 356.0f, 0.30f);
+                std::string cleanSub = curSet.artist + "  •  [" + diff.version + "]";
+                drawTextWithShadowFit(ctx.textBuf, 22.0f + dClean, 185.0f, 0.38f, Ui::rgba(220, 215, 240),
+                                      cleanSub.c_str(), 356.0f, 0.30f);
             } else {
                 // --- RECUADRO IZQUIERDO TRANSLÚCIDO: DATOS DE LA CANCIÓN O RÉCORDS LOCALES ESTILIZADOS ---
                 float dCardL = depthShift(2.2f);
@@ -1110,17 +1128,17 @@ void runSongSelectScreen(AppContext& ctx) {
                     u32 hdrTxtClr = ctx.selectingReplayMode ? Ui::rgba(0, 229, 255) : Ui::rgba(18, 12, 28);
                     u32 hdrBgClr  = ctx.selectingReplayMode ? Ui::rgba(22, 18, 38) : goldAccent;
                     Ui::slantRect(cardLX + 8.0f, cardLY + 6.0f, 120.0f, 18.0f, -4.0f, 0.28f, hdrBgClr);
-                    drawCenteredText(ctx.textBuf, cardLX + 68.0f, cardLY + 15.0f, 0.33f, hdrTxtClr, hdrTxt, 0.31f);
+                    drawCenteredTextFit(ctx.textBuf, cardLX + 68.0f, cardLY + 15.0f, 0.34f, hdrTxtClr, hdrTxt, 108.0f, 0.31f);
 
-                    drawTextWithShadow(ctx.textBuf, cardLX + 134.0f, cardLY + 7.5f, 0.34f, Ui::rgba(220, 215, 240),
-                                       truncateString(diff.version, 11).c_str(), 0.30f);
+                    drawTextWithShadowFit(ctx.textBuf, cardLX + 134.0f, cardLY + 7.5f, 0.35f, Ui::rgba(220, 215, 240),
+                                          diff.version.c_str(), cardLW - 142.0f, 0.30f);
 
                     if (topScores.empty()) {
                         Ui::slantRect(cardLX + 14.0f, cardLY + 56.0f, cardLW - 28.0f, 64.0f, -5.0f, 0.27f, Ui::rgba(24, 18, 42, 165));
-                        drawCenteredTextWithShadow(ctx.textBuf, cardLX + cardLW * 0.5f, cardLY + 78.0f, 0.38f,
-                                                   ctx.clrWhite, LOC(STR_SONG_NO_RECORDS_YET), 0.30f);
-                        drawCenteredTextWithShadow(ctx.textBuf, cardLX + cardLW * 0.5f, cardLY + 98.0f, 0.33f,
-                                                   Ui::rgba(56, 210, 255), LOC(STR_SONG_EMPTY_DIFF_PROMPT), 0.30f);
+                        drawCenteredTextWithShadowFit(ctx.textBuf, cardLX + cardLW * 0.5f, cardLY + 78.0f, 0.38f,
+                                                      ctx.clrWhite, LOC(STR_SONG_NO_RECORDS_YET), cardLW - 40.0f, 0.30f);
+                        drawCenteredTextWithShadowFit(ctx.textBuf, cardLX + cardLW * 0.5f, cardLY + 98.0f, 0.34f,
+                                                      Ui::rgba(56, 210, 255), LOC(STR_SONG_EMPTY_DIFF_PROMPT), cardLW - 40.0f, 0.30f);
                     } else {
                         for (size_t s = 0; s < topScores.size() && s < 4; ++s) {
                             const auto& r = topScores[s];
@@ -1153,21 +1171,21 @@ void runSongSelectScreen(AppContext& ctx) {
 
                             // Insignia de Grado (SS / S / A / B / C / D)
                             Ui::slantRect(rX + 28.0f, rY + 4.0f, 24.0f, 23.0f, -3.0f, 0.28f, Ui::rgba(12, 8, 22, 220));
-                            drawCenteredTextWithShadow(ctx.textBuf, rX + 40.0f, rY + 15.0f, 0.40f, gClr, r.bestGrade.c_str(), 0.31f);
+                            drawCenteredTextWithShadowFit(ctx.textBuf, rX + 40.0f, rY + 15.0f, 0.40f, gClr, r.bestGrade.c_str(), 20.0f, 0.31f);
 
                             // Puntuación principal (arriba)
-                            drawTextWithShadow(ctx.textBuf, rX + 58.0f, rY + 2.0f, 0.40f, ctx.clrWhite,
-                                               formatScoreThousands(r.bestScore).c_str(), 0.30f);
+                            drawTextWithShadowFit(ctx.textBuf, rX + 58.0f, rY + 2.0f, 0.40f, ctx.clrWhite,
+                                                  formatScoreThousands(r.bestScore).c_str(), rW - 118.0f, 0.30f);
 
                             // Mods o PP a la derecha superior (o indicador de Replay si está disponible)
                             bool hasRep = (s < 3) && ReplayManager::hasTopReplay(diff.osuPath, curModeIdx, static_cast<int>(s + 1));
                             if (hasRep) {
-                                Ui::slantRect(rX + rW - 54.0f, rY + 3.0f, 50.0f, 15.0f, -3.0f, 0.28f, Ui::rgba(0, 229, 255));
-                                drawCenteredText(ctx.textBuf, rX + rW - 29.0f, rY + 10.5f, 0.27f, Ui::rgba(14, 10, 24), "▶ REPLAY", 0.30f);
+                                Ui::slantRect(rX + rW - 60.0f, rY + 2.5f, 56.0f, 16.0f, -3.0f, 0.28f, Ui::rgba(0, 229, 255));
+                                drawCenteredTextFit(ctx.textBuf, rX + rW - 32.0f, rY + 10.5f, 0.32f, Ui::rgba(14, 10, 24), "▶ REPLAY", 50.0f, 0.30f);
                             } else {
                                 char ppTxt[24];
                                 std::snprintf(ppTxt, sizeof(ppTxt), "%.0fpp", r.bestPP);
-                                drawTextWithShadow(ctx.textBuf, rX + rW - 44.0f, rY + 3.0f, 0.33f, pinkAccent, ppTxt, 0.30f);
+                                drawRightAlignedTextFit(ctx.textBuf, rX + rW - 6.0f, rY + 3.0f, 0.34f, pinkAccent, ppTxt, 52.0f, 0.30f);
                             }
 
                             // Precisión, Combo y Mods (abajo)
@@ -1179,19 +1197,19 @@ void runSongSelectScreen(AppContext& ctx) {
                                 std::snprintf(subLine, sizeof(subLine), "%.1f%%   •   %dx combo",
                                               r.bestAcc, r.bestCombo);
                             }
-                            drawTextWithShadow(ctx.textBuf, rX + 58.0f, rY + 16.5f, 0.31f, Ui::rgba(46, 213, 115), subLine, 0.30f);
+                            drawTextWithShadowFit(ctx.textBuf, rX + 58.0f, rY + 16.5f, 0.33f, Ui::rgba(46, 213, 115), subLine, rW - 64.0f, 0.30f);
                         }
                     }
                 } else {
                     Ui::panel(cardLX, cardLY, cardLW, cardLH, 0.25f, Ui::rgba(16, 11, 28, 125), pinkAccent);
 
                     // Título grande y legible
-                    drawTextWithShadow(ctx.textBuf, cardLX + 10.0f, cardLY + 7.0f, 0.50f, ctx.clrWhite,
-                                       truncateString(curSet.title, 21).c_str(), 0.30f);
+                    drawTextWithShadowFit(ctx.textBuf, cardLX + 10.0f, cardLY + 7.0f, 0.50f, ctx.clrWhite,
+                                          curSet.title.c_str(), cardLW - 20.0f, 0.30f);
 
                     // Artista
-                    drawTextWithShadow(ctx.textBuf, cardLX + 10.0f, cardLY + 27.0f, 0.38f, Ui::rgba(210, 205, 235),
-                                       truncateString(curSet.artist, 26).c_str(), 0.30f);
+                    drawTextWithShadowFit(ctx.textBuf, cardLX + 10.0f, cardLY + 27.0f, 0.38f, Ui::rgba(210, 205, 235),
+                                          curSet.artist.c_str(), cardLW - 20.0f, 0.30f);
 
                     // Línea limpia: BPM y Duración
                     int liveBpm = static_cast<int>(std::round(diff.getBPM(getModsSpeedMultiplier(ctx.settings.activeMods))));
@@ -1288,9 +1306,9 @@ void runSongSelectScreen(AppContext& ctx) {
                     }
 
                     // Nombre de la dificultad con letra grande (0.37f)
-                    drawTextWithShadow(ctx.textBuf, rowX + 7.0f, rowY + 3.0f, 0.37f,
-                                       isCur ? ctx.clrWhite : Ui::rgba(210, 205, 230),
-                                       truncateString(dEnt.version, 13).c_str(), 0.31f);
+                    drawTextWithShadowFit(ctx.textBuf, rowX + 7.0f, rowY + 3.0f, 0.37f,
+                                          isCur ? ctx.clrWhite : Ui::rgba(210, 205, 230),
+                                          dEnt.version.c_str(), rowW - 16.0f, 0.31f);
 
                     // Estrella vectorial + valor numérico claro
                     drawStarVector(rowX + 12.0f, rowY + 23.0f, 3.8f, 0.31f, starClr);
@@ -1311,20 +1329,20 @@ void runSongSelectScreen(AppContext& ctx) {
         C2D_DrawRectSolid(0.0f, footY, 0.26f, 400.0f, 1.0f, Ui::rgba(55, 42, 80, 160));
 
         if (ctx.selectingReplayMode) {
-            drawKeyBadge(ctx.textBuf, 10.0f + dFoot,  footY + 4.0f, "A", LOC(STR_SONG_WATCH_REPLAY), Ui::rgba(0, 229, 255));
-            drawKeyBadge(ctx.textBuf, 98.0f + dFoot,  footY + 4.0f, LOC(STR_SONG_SELECT_REPLAY_KEY), LOC(STR_SONG_SELECT_REPLAY_DESC), Ui::rgba(255, 195, 40));
-            drawKeyBadge(ctx.textBuf, 226.0f + dFoot, footY + 4.0f, "SELECT", LOC(STR_SONG_BACK_TO_SONGS), Ui::rgba(255, 102, 171));
-            drawKeyBadge(ctx.textBuf, 346.0f + dFoot, footY + 4.0f, "B", LOC(STR_MENU_EXIT), Ui::rgba(148, 163, 184));
+            drawKeyBadge(ctx.textBuf, 8.0f + dFoot,   footY + 3.5f, "A", LOC(STR_SONG_WATCH_REPLAY), Ui::rgba(0, 229, 255), Ui::rgba(255, 255, 255), 0.85f, 62.0f);
+            drawKeyBadge(ctx.textBuf, 96.0f + dFoot,  footY + 3.5f, LOC(STR_SONG_SELECT_REPLAY_KEY), LOC(STR_SONG_SELECT_REPLAY_DESC), Ui::rgba(255, 195, 40), Ui::rgba(255, 255, 255), 0.85f, 80.0f);
+            drawKeyBadge(ctx.textBuf, 222.0f + dFoot, footY + 3.5f, "SELECT", LOC(STR_SONG_BACK_TO_SONGS), Ui::rgba(255, 102, 171), Ui::rgba(255, 255, 255), 0.85f, 68.0f);
+            drawKeyBadge(ctx.textBuf, 344.0f + dFoot, footY + 3.5f, "B", LOC(STR_MENU_EXIT), Ui::rgba(148, 163, 184), Ui::rgba(255, 255, 255), 0.85f, 34.0f);
         } else if (ctx.rankingExpanded) {
-            drawKeyBadge(ctx.textBuf, 10.0f + dFoot,  footY + 4.0f, "A", LOC(STR_MENU_PLAY), Ui::rgba(56, 210, 255));
-            drawKeyBadge(ctx.textBuf, 86.0f + dFoot,  footY + 4.0f, "< >", LOC(STR_DIFFICULTY), Ui::rgba(255, 195, 40));
-            drawKeyBadge(ctx.textBuf, 184.0f + dFoot, footY + 4.0f, "SELECT", LOC(STR_SONG_SELECT_REPLAY_DESC), Ui::rgba(0, 229, 255));
-            drawKeyBadge(ctx.textBuf, 292.0f + dFoot, footY + 4.0f, "X", LOC(STR_SONG_VIEW_DATA), Ui::rgba(46, 213, 115));
+            drawKeyBadge(ctx.textBuf, 8.0f + dFoot,   footY + 3.5f, "A", LOC(STR_MENU_PLAY), Ui::rgba(56, 210, 255), Ui::rgba(255, 255, 255), 0.85f, 52.0f);
+            drawKeyBadge(ctx.textBuf, 84.0f + dFoot,  footY + 3.5f, "< >", LOC(STR_DIFFICULTY), Ui::rgba(255, 195, 40), Ui::rgba(255, 255, 255), 0.85f, 64.0f);
+            drawKeyBadge(ctx.textBuf, 180.0f + dFoot, footY + 3.5f, "SELECT", LOC(STR_SONG_SELECT_REPLAY_DESC), Ui::rgba(0, 229, 255), Ui::rgba(255, 255, 255), 0.85f, 60.0f);
+            drawKeyBadge(ctx.textBuf, 294.0f + dFoot, footY + 3.5f, "X", LOC(STR_SONG_VIEW_DATA), Ui::rgba(46, 213, 115), Ui::rgba(255, 255, 255), 0.85f, 78.0f);
         } else {
-            drawKeyBadge(ctx.textBuf, 10.0f + dFoot,  footY + 4.0f, "A", LOC(STR_MENU_PLAY), Ui::rgba(56, 210, 255));
-            drawKeyBadge(ctx.textBuf, 86.0f + dFoot,  footY + 4.0f, "< >", LOC(STR_DIFFICULTY), Ui::rgba(255, 195, 40));
-            drawKeyBadge(ctx.textBuf, 184.0f + dFoot, footY + 4.0f, "Y", ctx.songInfoHidden ? LOC(STR_SONG_SHOW_INFO) : LOC(STR_SONG_HIDE_INFO), pinkAccent);
-            drawKeyBadge(ctx.textBuf, 292.0f + dFoot, footY + 4.0f, "X", LOC(STR_SONG_RECORDS_LABEL), Ui::rgba(46, 213, 115));
+            drawKeyBadge(ctx.textBuf, 8.0f + dFoot,   footY + 3.5f, "A", LOC(STR_MENU_PLAY), Ui::rgba(56, 210, 255), Ui::rgba(255, 255, 255), 0.85f, 52.0f);
+            drawKeyBadge(ctx.textBuf, 84.0f + dFoot,  footY + 3.5f, "< >", LOC(STR_DIFFICULTY), Ui::rgba(255, 195, 40), Ui::rgba(255, 255, 255), 0.85f, 64.0f);
+            drawKeyBadge(ctx.textBuf, 182.0f + dFoot, footY + 3.5f, "Y", ctx.songInfoHidden ? LOC(STR_SONG_SHOW_INFO) : LOC(STR_SONG_HIDE_INFO), pinkAccent, Ui::rgba(255, 255, 255), 0.85f, 82.0f);
+            drawKeyBadge(ctx.textBuf, 294.0f + dFoot, footY + 3.5f, "X", LOC(STR_SONG_RECORDS_LABEL), Ui::rgba(46, 213, 115), Ui::rgba(255, 255, 255), 0.85f, 78.0f);
         }
 
         if (ctx.settings.showFps) {
@@ -1337,7 +1355,7 @@ void runSongSelectScreen(AppContext& ctx) {
     // PANTALLA INFERIOR (320x240, Táctil: Modos + Records + Borrar, 4 Canciones Amplias, 5 Botones)
     // =========================================================================
     C2D_TargetClear(ctx.bottomScreen, Ui::rgba(10, 7, 20));
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
 
     Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick),
                  Ui::rgba(18, 12, 32), Ui::rgba(10, 7, 20), pinkAccent, 0.01f);
@@ -1411,8 +1429,12 @@ void runSongSelectScreen(AppContext& ctx) {
 
         // 1. Carrusel continuo fluido estilo osu!lazer
         if (items.empty()) {
-            drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 100.0f, 0.45f, ctx.clrWhite, LOC(STR_SONG_NO_BEATMAPS), 0.22f);
-            drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 120.0f, 0.35f, Ui::rgba(180, 175, 210), LOC(STR_SONG_EMPTY_HINT), 0.22f);
+            drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 92.0f, 0.45f, ctx.clrWhite, LOC(STR_SONG_NO_BEATMAPS), 290.0f, 0.22f);
+            drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 114.0f, 0.35f, Ui::rgba(180, 175, 210), LOC(STR_SONG_EMPTY_HINT), 290.0f, 0.22f);
+            if (!ctx.multiMgr.inMultiplayer) {
+                Ui::button(45.0f, 142.0f, 230.0f, 36.0f, 0.24f, Ui::rgba(18, 48, 68), Ui::rgba(0, 229, 255), true);
+                drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 160.0f, 0.38f, Ui::rgba(140, 240, 255), LOC(STR_DIRECT_BTN_OPEN), 210.0f, 0.26f);
+            }
         } else {
             for (const auto& itm : items) {
                 float screenY = 28.0f + (itm.y - s_scrollY);
@@ -1452,18 +1474,18 @@ void runSongSelectScreen(AppContext& ctx) {
                     }
 
                     // Título en negrita y Artista debajo
-                    drawTextWithShadow(ctx.textBuf, cardX + 13.0f, screenY + 3.0f, isSel ? 0.45f : 0.40f,
-                                       ctx.clrWhite, truncateString(cSet.title, 23).c_str(), 0.22f);
-                    drawTextWithShadow(ctx.textBuf, cardX + 13.0f, screenY + (isSel ? 18.0f : 16.5f), 0.32f,
-                                       Ui::rgba(200, 195, 225), truncateString(cSet.artist, 27).c_str(), 0.22f);
+                    drawTextWithShadowFit(ctx.textBuf, cardX + 13.0f, screenY + 2.5f, isSel ? 0.44f : 0.40f,
+                                          ctx.clrWhite, cSet.title.c_str(), 214.0f, 0.22f);
+                    drawTextWithShadowFit(ctx.textBuf, cardX + 13.0f, screenY + (isSel ? 17.5f : 16.0f), 0.34f,
+                                          Ui::rgba(200, 195, 225), cSet.artist.c_str(), 214.0f, 0.22f);
 
                     // Insignia verde RANKED y espectro de dificultades colorido (puntos estilo osu!lazer)
                     float pillX = cardX + 13.0f;
-                    float pillY = screenY + (isSel ? 28.5f : 26.5f);
-                    float pW = 34.0f, pH = 9.5f;
+                    float pillY = screenY + (isSel ? 29.5f : 27.5f);
+                    float pW = 48.0f, pH = 13.0f;
                     Ui::pill(pillX, pillY, pW, pH, 0.22f, Ui::rgba(18, 55, 30, 240));
                     drawRectOutline(pillX, pillY, pW, pH, 0.8f, Ui::rgba(46, 213, 115), 0.23f);
-                    drawCenteredText(ctx.textBuf, pillX + pW * 0.5f, pillY + 5.0f, 0.22f, Ui::rgba(60, 245, 135), "RANKED", 0.24f);
+                    drawCenteredTextFit(ctx.textBuf, pillX + pW * 0.5f, pillY + pH * 0.5f, 0.32f, Ui::rgba(60, 245, 135), "RANKED", pW - 6.0f, 0.24f);
 
                     float dotX = pillX + pW + 5.0f;
                     float dotY = pillY + pH * 0.5f;
@@ -1476,18 +1498,18 @@ void runSongSelectScreen(AppContext& ctx) {
 
                     // Indicador en la derecha: contador de dificultades o botón de expansión/cierre
                     if (isSel) {
-                        float pillW = 62.0f;
-                        float pillH = 18.0f;
-                        float pillX = cardX + cardW - pillW - 6.0f;
-                        float pillY = screenY + (cardH - pillH) * 0.5f;
-                        Ui::pill(pillX, pillY, pillW, pillH, 0.22f, Ui::rgba(14, 10, 24, 210));
-                        drawRectOutline(pillX, pillY, pillW, pillH, 1.0f, starClr, 0.23f);
+                        float expW = 64.0f;
+                        float expH = 19.0f;
+                        float expX = cardX + cardW - expW - 6.0f;
+                        float expY = screenY + (cardH - expH) * 0.5f;
+                        Ui::pill(expX, expY, expW, expH, 0.22f, Ui::rgba(14, 10, 24, 210));
+                        drawRectOutline(expX, expY, expW, expH, 1.0f, starClr, 0.23f);
                         const char* expText = s_cardExpanded ? LOC(STR_SONG_BTN_CLOSE_DIFFS) : LOC(STR_SONG_BTN_OPEN_DIFFS);
-                        drawCenteredTextWithShadow(ctx.textBuf, pillX + pillW * 0.5f, pillY + 9.0f, 0.29f, ctx.clrWhite, expText, 0.24f);
+                        drawCenteredTextWithShadowFit(ctx.textBuf, expX + expW * 0.5f, expY + expH * 0.5f, 0.33f, ctx.clrWhite, expText, expW - 8.0f, 0.24f);
                     } else {
                         int nDiffs = static_cast<int>(cSet.difficulties.size());
-                        float bdgW = 54.0f;
-                        float bdgH = 17.0f;
+                        float bdgW = 58.0f;
+                        float bdgH = 18.0f;
                         float bdgX = cardX + cardW - bdgW - 8.0f;
                         float bdgY = screenY + (cardH - bdgH) * 0.5f;
                         Ui::pill(bdgX, bdgY, bdgW, bdgH, 0.20f, Ui::rgba(16, 12, 26, 210));
@@ -1498,8 +1520,8 @@ void runSongSelectScreen(AppContext& ctx) {
                         } else {
                             std::snprintf(cntBuf, sizeof(cntBuf), LOC(STR_SONG_DIFF_BADGE_PLURAL_FMT), nDiffs);
                         }
-                        drawCenteredTextWithShadow(ctx.textBuf, bdgX + bdgW * 0.5f, bdgY + 8.5f, 0.31f,
-                                                   Ui::rgba(215, 210, 235), cntBuf, 0.23f);
+                        drawCenteredTextWithShadowFit(ctx.textBuf, bdgX + bdgW * 0.5f, bdgY + bdgH * 0.5f, 0.33f,
+                                                      Ui::rgba(215, 210, 235), cntBuf, bdgW - 8.0f, 0.23f);
                     }
                 } else if (itm.type == CarouselItem::DIFF) {
                     int s = itm.setIdx;
@@ -1542,29 +1564,28 @@ void runSongSelectScreen(AppContext& ctx) {
                     }
 
                     // Línea superior: Nombre de la dificultad + "mapped by [mapper]"
-                    std::string vStr = truncateString(dEnt.version, 15);
-                    drawTextWithShadow(ctx.textBuf, diffX + 22.0f, screenY + 2.5f, 0.35f,
-                                       isDiffSel ? ctx.clrWhite : Ui::rgba(235, 230, 245), vStr.c_str(), 0.23f);
+                    drawTextWithShadowFit(ctx.textBuf, diffX + 22.0f, screenY + 3.0f, 0.35f,
+                                          isDiffSel ? ctx.clrWhite : Ui::rgba(235, 230, 245), dEnt.version.c_str(), 106.0f, 0.23f);
                     if (!dEnt.creator.empty()) {
                         char mStr[64];
-                        std::snprintf(mStr, sizeof(mStr), LOC(STR_SONG_MAPPED_BY_SHORT_FMT), truncateString(dEnt.creator, 12).c_str());
-                        drawTextWithShadow(ctx.textBuf, diffX + 130.0f, screenY + 2.5f, 0.28f,
-                                           Ui::rgba(165, 160, 190), mStr, 0.23f);
+                        std::snprintf(mStr, sizeof(mStr), LOC(STR_SONG_MAPPED_BY_SHORT_FMT), dEnt.creator.c_str());
+                        drawTextWithShadowFit(ctx.textBuf, diffX + 132.0f, screenY + 3.0f, 0.32f,
+                                              Ui::rgba(165, 160, 190), mStr, diffW - 156.0f, 0.23f);
                     }
 
                     // Línea inferior: Estrella vectorial + valor numérico + estrellas decorativas
-                    drawStarVector(diffX + 26.0f, screenY + 18.0f, 3.0f, 0.23f, starClr);
+                    drawStarVector(diffX + 26.0f, screenY + 21.0f, 3.0f, 0.23f, starClr);
                     char sNum[16];
                     std::snprintf(sNum, sizeof(sNum), "%.2f", dStars);
-                    drawTextWithShadow(ctx.textBuf, diffX + 32.0f, screenY + 12.5f, 0.32f, starClr, sNum, 0.23f);
+                    drawTextWithShadowFit(ctx.textBuf, diffX + 32.0f, screenY + 15.5f, 0.33f, starClr, sNum, 32.0f, 0.23f);
 
                     int sCount = std::min(5, static_cast<int>(std::floor(dStars)));
                     for (int st = 0; st < sCount; ++st) {
-                        drawStarVector(diffX + 66.0f + st * 6.5f, screenY + 18.0f, 2.2f, 0.23f, starClr);
+                        drawStarVector(diffX + 68.0f + st * 6.5f, screenY + 21.0f, 2.2f, 0.23f, starClr);
                     }
 
                     if (dEnt.mode != 0) {
-                        drawModeIcon(diffX + diffW - 14.0f, screenY + 13.0f, dEnt.mode, 0.23f, 0.80f);
+                        drawModeIcon(diffX + diffW - 14.0f, screenY + 15.0f, dEnt.mode, 0.23f, 0.80f);
                     }
                 }
             }

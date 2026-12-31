@@ -177,7 +177,9 @@ enum PacketType : uint8_t {
     PKT_PLAYER_LEAVE   = 13, // Un jugador abandona voluntariamente la sala
     PKT_RETURN_LOBBY   = 14, // Sincronización para volver de resultados al lobby todos juntos
     PKT_MATCH_LOADED   = 15, // Jugador cargó recursos y está listo para sincronizar inicio
-    PKT_MATCH_GO       = 16  // Host ordena inicio simultáneo de gameplay
+    PKT_MATCH_GO       = 16, // Host ordena inicio simultáneo de gameplay
+    PKT_SERVER_PING    = 17, // Sonda ligera de conectividad / RTT al relay Online
+    PKT_SERVER_PONG    = 18  // Respuesta del relay Online
 };
 
 struct NetHeader {
@@ -185,6 +187,11 @@ struct NetHeader {
     uint8_t type;
     uint8_t senderSlot;
     uint16_t seq;
+};
+
+struct PacketServerPing {
+    NetHeader header;
+    uint32_t timestampMs;
 };
 
 struct NetSlotInfo {
@@ -240,7 +247,11 @@ struct PacketLobbyState {
     // Fila de canciones (MapQueue)
     uint8_t queueCount;
     NetQueueItem queue[MULTI_MAX_QUEUE];
+
+    // ID único de sala para modo Online relay (offset 1373)
+    uint32_t roomId;
 };
+static_assert(sizeof(PacketLobbyState) == 1377, "PacketLobbyState roomId offset must match server.py (1373)");
 static_assert(sizeof(PacketLobbyState) <= 1478, "PacketLobbyState exceeds UDS MTU (1478 bytes)");
 
 // Actualización enviada por cada Cliente
@@ -250,7 +261,10 @@ struct PacketPlayerUpdate {
     uint8_t status;
     uint8_t downloadProgress;
     uint32_t mods;
+    uint32_t targetRoomId; // offset 34
+    uint32_t clientId;     // offset 38
 };
+static_assert(sizeof(PacketPlayerUpdate) == 42, "PacketPlayerUpdate size must match server.py");
 
 // Inicio sincronizado de partida
 struct PacketStartMatch {
@@ -440,13 +454,14 @@ struct DiscoveredRoom {
     ModMode modMode;
     uint32_t lastSeenTick;
     uint16_t pingMs;
+    uint32_t roomId;
 
     DiscoveredRoom()
         : mode(NET_MODE_UDS), hostIp(0), hostPort(MULTI_UDP_PORT), roomTitle("SALA MULTIJUGADOR"),
           hostName("Host"), mapTitle("Desconocido"), mapArtist("Desconocido"), mapVersion("Normal"),
           mapStars(1.0f), playerCount(1), maxPlayers(MULTI_MAX_PLAYERS),
           winCondition(WIN_SCORE), modMode(MODS_FREEMOD),
-          lastSeenTick(0), pingMs(8)
+          lastSeenTick(0), pingMs(8), roomId(0)
     {
         std::memset(&udsNetStruct, 0, sizeof(udsNetStruct));
     }
@@ -456,11 +471,11 @@ struct DiscoveredRoom {
                    const std::string& _martist, const std::string& _mver,
                    float _stars, int _count, int _maxP,
                    WinCondition _wc, ModMode _mm, uint32_t _tick, uint16_t _ping,
-                   MultiNetworkMode _mode = NET_MODE_LAN)
+                   MultiNetworkMode _mode = NET_MODE_LAN, uint32_t _roomId = 0)
         : mode(_mode), hostIp(_ip), hostPort(_port), roomTitle(_title), hostName(_hname),
           mapTitle(_mtitle), mapArtist(_martist), mapVersion(_mver),
           mapStars(_stars), playerCount(_count), maxPlayers(_maxP),
-          winCondition(_wc), modMode(_mm), lastSeenTick(_tick), pingMs(_ping)
+          winCondition(_wc), modMode(_mm), lastSeenTick(_tick), pingMs(_ping), roomId(_roomId)
     {
         std::memset(&udsNetStruct, 0, sizeof(udsNetStruct));
     }
@@ -490,6 +505,24 @@ private:
     int tcpClientSock = -1;
     int tcpTransferSock = -1;
     struct sockaddr_in bcastAddr;
+    struct sockaddr_in subnetBcastAddr;
+    bool hasSubnetBcast = false;
+
+    static std::string safeFixedStr(const char* buf, size_t maxLen) {
+        if (!buf) return "";
+        return std::string(buf, strnlen(buf, maxLen));
+    }
+
+    static uint32_t generateNonZeroId() {
+        uint32_t v = static_cast<uint32_t>(osGetTime()) ^ (static_cast<uint32_t>(std::rand()) << 1) ^ 0x5A3C96E1u;
+        return v ? v : 1u;
+    }
+
+    void ensureLocalClientId() {
+        if (localClientId == 0) {
+            localClientId = generateNonZeroId();
+        }
+    }
 
     // Estado UDS (Native 3DS Wireless)
     bool udsInitialized = false;
@@ -560,6 +593,11 @@ private:
     size_t srvTotalSent = 0;
     size_t srvTotalToSend = 0;
     TcpFileHeader srvHeader;
+    uint8_t srvSendBuf[16384];
+    size_t srvSendLen = 0;
+    size_t srvSendOff = 0;
+    uint32_t tcpConnectStartTick = 0;
+    uint32_t udsDlStartTick = 0;
 
     uint16_t packetSeq = 0;
     uint32_t lastBroadcastTick = 0;
@@ -569,6 +607,10 @@ private:
     uint16_t onlineServerPort = MULTI_UDP_PORT;
     uint32_t resolvedOnlineIp = 0;
     struct sockaddr_in onlineServerAddr;
+    uint32_t localClientId = 0;
+    uint32_t currentRoomId = 0;
+    uint32_t targetOnlineRoomId = 0;
+    uint32_t slotClientId[MULTI_MAX_PLAYERS] = {0};
 
     uint32_t resolveHostToIp(const std::string& host) {
         if (host.empty()) return 0;
@@ -588,8 +630,26 @@ private:
         }
     }
 
+    bool canUseChunkTransfer() const {
+        return (netMode == NET_MODE_UDS && udsInitialized) ||
+               (netMode == NET_MODE_ONLINE && udpSock >= 0 && resolvedOnlineIp != 0);
+    }
+
+    void sendChunkPacket(u16 targetNode, const void* data, size_t len) {
+        if (netMode == NET_MODE_UDS && udsInitialized) {
+            udsSendTo(targetNode, UDS_DATA_CHANNEL, UDS_SENDFLAG_Default, data, len);
+        } else if (netMode == NET_MODE_ONLINE && udpSock >= 0 && resolvedOnlineIp != 0) {
+            sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&onlineServerAddr), sizeof(onlineServerAddr));
+        }
+    }
+
 public:
     MultiNetworkMode netMode = NET_MODE_UDS; // Modo por defecto: UDS 3DS Inalámbrico nativo
+
+    bool serverReachable = false;
+    uint16_t serverPingMs = 0;
+    uint32_t lastServerPingSentTick = 0;
+    uint32_t lastServerPongTick = 0;
 
     bool isHosting = false;
     bool inMultiplayer = false;
@@ -934,8 +994,9 @@ public:
     bool initUdsService() {
         if (udsInitialized) return true;
 
-        if (NetCommon::isSocReady()) {
+        if (socSessionActive) {
             NetCommon::exitSoc();
+            socSessionActive = false;
         }
 
         Result res = udsInit(0x4000, localPlayerName.substr(0, 10).c_str());
@@ -973,12 +1034,13 @@ public:
     }
 
     bool initSocHelper() {
+        if (socSessionActive && NetCommon::isSocReady()) return true;
         if (!NetCommon::initSoc()) return false;
         socSessionActive = true;
         return true;
     }
 
-    void stopSession(bool fullExit = false) {
+    void stopSession(bool fullExit = false, bool keepSoc = false) {
         stopUdsScanThread(fullExit);
 
         bool hadSoc = (udpSock >= 0 || tcpListenSock >= 0 || tcpClientSock >= 0);
@@ -989,7 +1051,7 @@ public:
             close(udpSock);
             udpSock = -1;
         }
-        if (socSessionActive || hadSoc) {
+        if (!keepSoc && (socSessionActive || hadSoc)) {
             NetCommon::exitSoc();
             socSessionActive = false;
         }
@@ -1008,6 +1070,13 @@ public:
         matchInProgressFlag = false;
         matchFinished = false;
         lastHostPacketTick = 0;
+        currentRoomId = 0;
+        targetOnlineRoomId = 0;
+        srvSendLen = 0;
+        srvSendOff = 0;
+        tcpConnectStartTick = 0;
+        udsDlStartTick = 0;
+        std::memset(slotClientId, 0, sizeof(slotClientId));
         mapQueue.clear();
         std::memset(nodeDisconnectStartTick, 0, sizeof(nodeDisconnectStartTick));
         lastDownloadedOsuPath.clear();
@@ -1022,15 +1091,25 @@ public:
     }
 
     void stop() {
-        stopSession(true);
+        stopSession(true, false);
     }
 
-    bool startBrowser(const std::string& playerName) {
-        stopSession(false);
+    bool startBrowser(const std::string& playerName, bool preserveToast = false) {
+        bool wantSoc = (netMode == NET_MODE_LAN || netMode == NET_MODE_ONLINE);
+        stopSession(false, wantSoc && socSessionActive);
+        if (!preserveToast) {
+            toastNotice.clear();
+            toastNoticeExpireTick = 0;
+        }
         localPlayerName = playerName.empty() ? "Jugador3DS" : playerName;
+        ensureLocalClientId();
         inBrowserMode = true;
         inMultiplayer = false;
         isHosting = false;
+        serverReachable = false;
+        serverPingMs = 0;
+        lastServerPongTick = 0;
+        lastServerPingSentTick = 0;
         LightLock_Lock(&udsRoomsLock);
         discoveredRooms.clear();
         selectedRoomIndex = 0;
@@ -1044,8 +1123,14 @@ public:
 
         if (netMode == NET_MODE_LAN || netMode == NET_MODE_ONLINE) {
             stopUdsScanThread(false);
+            if (osGetWifiStrength() == 0) {
+                setToastNotice(LOC(STR_MULTI_ERR_NO_WIFI), 4000);
+                stopSession(false, false);
+                return false;
+            }
             if (!initSocHelper() || !setupSockets()) {
-                stop();
+                setToastNotice(LOC(STR_MULTI_ERR_SOCKET), 4000);
+                stopSession(false, false);
                 return false;
             }
             if (netMode == NET_MODE_ONLINE) {
@@ -1054,15 +1139,24 @@ public:
                 onlineServerAddr.sin_family = AF_INET;
                 onlineServerAddr.sin_port = htons(onlineServerPort);
                 onlineServerAddr.sin_addr.s_addr = resolvedOnlineIp;
+                if (resolvedOnlineIp == 0) {
+                    setToastNotice(LOC(STR_MULTI_ERR_DNS), 4000);
+                    stopSession(false, true);
+                    inBrowserMode = true;
+                    return false;
+                }
             }
         }
 
-        lastBrowserPingTick = osGetTime();
+        lastBrowserPingTick = static_cast<uint32_t>(osGetTime());
         lastUdsScanTick = 0;
         if (netMode == NET_MODE_UDS) {
             startUdsScanThread();
         } else {
             sendDiscoverPing(true);
+            if (netMode == NET_MODE_ONLINE) {
+                sendServerPing();
+            }
         }
         return true;
     }
@@ -1076,7 +1170,7 @@ public:
         selectedRoomIndex = 0;
         LightLock_Unlock(&udsRoomsLock);
 
-        lastBrowserPingTick = osGetTime();
+        lastBrowserPingTick = static_cast<uint32_t>(osGetTime());
         lastUdsScanTick = 0;
 
         if (netMode == NET_MODE_UDS) {
@@ -1084,12 +1178,15 @@ public:
             LightEvent_Signal(&udsScanWake);
         } else if (udpSock >= 0) {
             sendDiscoverPing(true);
+            if (netMode == NET_MODE_ONLINE) {
+                sendServerPing();
+            }
         }
     }
 
     void updateBrowser() {
         if (!inBrowserMode) return;
-        uint32_t now = osGetTime();
+        uint32_t now = static_cast<uint32_t>(osGetTime());
 
         if (netMode == NET_MODE_UDS) {
             if (!udsScanActive) {
@@ -1102,10 +1199,18 @@ public:
             }
             LightLock_Unlock(&udsRoomsLock);
         } else {
-            // Modo LAN: Broadcast ping cada 800 ms
-            if (now - lastBrowserPingTick > 800) {
+            // Modo LAN/ONLINE: Discover ping cada 800 ms; Server ping cada 1500 ms
+            if (udpSock >= 0 && (now - lastBrowserPingTick > 800)) {
                 sendDiscoverPing(true);
                 lastBrowserPingTick = now;
+            }
+            if (netMode == NET_MODE_ONLINE && udpSock >= 0 && resolvedOnlineIp != 0) {
+                if (now - lastServerPingSentTick > 1500) {
+                    sendServerPing();
+                }
+                if (serverReachable && (now - lastServerPongTick > 4500)) {
+                    serverReachable = false;
+                }
             }
             processLanBrowserPackets();
 
@@ -1134,13 +1239,19 @@ public:
         const auto room = discoveredRooms[selectedRoomIndex];
         LightLock_Unlock(&udsRoomsLock);
 
+        if (room.playerCount >= room.maxPlayers) {
+            setToastNotice(LOC(STR_MULTI_ERR_ROOM_FULL), 3500);
+            return false;
+        }
+
         std::string pName = localPlayerName;
-        stopSession(false);
+        bool wantSoc = (room.mode != NET_MODE_UDS);
+        stopSession(false, wantSoc && socSessionActive);
 
         if (room.mode == NET_MODE_UDS) {
-            return startClient(pName, 0, &room.udsNetStruct);
+            return startClient(pName, 0, &room.udsNetStruct, 0);
         } else {
-            return startClient(pName, room.hostIp, nullptr);
+            return startClient(pName, room.hostIp, nullptr, room.roomId);
         }
     }
 
@@ -1152,8 +1263,11 @@ public:
 
     // Inicia como Anfitrión (Host)
     bool startHost(const std::string& hostName, const QueuedBeatmap& initialMap) {
-        stopSession(false);
+        bool wantSoc = (netMode == NET_MODE_LAN || netMode == NET_MODE_ONLINE);
+        stopSession(false, wantSoc && socSessionActive);
         localPlayerName = hostName.empty() ? "PlayerOne" : hostName;
+        ensureLocalClientId();
+        currentRoomId = generateNonZeroId();
         connectedHostIp = 0;
         isHosting = true;
         inMultiplayer = true;
@@ -1162,6 +1276,7 @@ public:
         matchStarted = false;
         localSlot = 0;
         hostSlot = 0;
+        slotClientId[0] = localClientId;
         activeBeatmap = initialMap;
         hostExactOsuPath = initialMap.osuFilename;
         hostExactAudioPath = initialMap.audioFilename;
@@ -1176,7 +1291,7 @@ public:
         players[0] = NetworkPlayer(0, true, true, localPlayerName.c_str());
         players[0].status = STATUS_READY;
         players[0].downloadProgress = 100;
-        players[0].ip = (netMode == NET_MODE_LAN) ? gethostid() : 0;
+        players[0].ip = (netMode == NET_MODE_LAN) ? gethostid() : localClientId;
 
         if (netMode == NET_MODE_UDS) {
             if (!initUdsService()) {
@@ -1200,8 +1315,14 @@ public:
         }
 
         // Si estamos en LAN, ONLINE o UDS falló
+        if (osGetWifiStrength() == 0) {
+            setToastNotice(LOC(STR_MULTI_ERR_NO_WIFI), 4000);
+            stopSession(false, false);
+            return false;
+        }
         if (!initSocHelper() || !setupSockets()) {
-            stop();
+            setToastNotice(LOC(STR_MULTI_ERR_SOCKET), 4000);
+            stopSession(false, false);
             return false;
         }
         if (netMode == NET_MODE_ONLINE) {
@@ -1210,6 +1331,11 @@ public:
             onlineServerAddr.sin_family = AF_INET;
             onlineServerAddr.sin_port = htons(onlineServerPort);
             onlineServerAddr.sin_addr.s_addr = resolvedOnlineIp;
+            if (resolvedOnlineIp == 0) {
+                setToastNotice(LOC(STR_MULTI_ERR_DNS), 4000);
+                stopSession(false, true);
+                return false;
+            }
         }
 
         broadcastLobbyState();
@@ -1217,16 +1343,20 @@ public:
     }
 
     // Inicia como Cliente conectado a una sala
-    bool startClient(const std::string& playerName, uint32_t targetHostIp = 0, const udsNetworkStruct* targetUdsNet = nullptr) {
-        stopSession(false);
+    bool startClient(const std::string& playerName, uint32_t targetHostIp = 0, const udsNetworkStruct* targetUdsNet = nullptr, uint32_t targetRoomId = 0) {
+        bool wantSoc = (targetUdsNet == nullptr && (netMode == NET_MODE_LAN || netMode == NET_MODE_ONLINE));
+        stopSession(false, wantSoc && socSessionActive);
         localPlayerName = playerName.empty() ? "TuNombre" : playerName;
+        ensureLocalClientId();
+        targetOnlineRoomId = targetRoomId;
+        currentRoomId = targetRoomId;
         connectedHostIp = targetHostIp;
         isHosting = false;
         inMultiplayer = true;
         inBrowserMode = false;
         matchInProgressFlag = false;
         matchStarted = false;
-        lastHostPacketTick = osGetTime();
+        lastHostPacketTick = static_cast<uint32_t>(osGetTime());
         localSlot = 1;
         hostSlot = 0;
         mapQueue.clear();
@@ -1243,7 +1373,8 @@ public:
 
         if (netMode == NET_MODE_UDS && targetUdsNet != nullptr) {
             if (!initUdsService()) {
-                stop();
+                setToastNotice(LOC(STR_MULTI_ERR_CONNECT), 4000);
+                stopSession(false, false);
                 return false;
             }
             activeUdsNetwork = *targetUdsNet;
@@ -1251,7 +1382,8 @@ public:
                                            &udsBindCtx, UDS_BROADCAST_NETWORKNODEID,
                                            UDSCONTYPE_Client, UDS_DATA_CHANNEL, UDS_RECV_BUF_SIZE);
             if (R_FAILED(res)) {
-                stop();
+                setToastNotice(LOC(STR_MULTI_ERR_CONNECT), 4000);
+                stopSession(false, false);
                 return false;
             }
 
@@ -1276,8 +1408,14 @@ public:
         }
 
         // Modo LAN u ONLINE
+        if (osGetWifiStrength() == 0) {
+            setToastNotice(LOC(STR_MULTI_ERR_NO_WIFI), 4000);
+            stopSession(false, false);
+            return false;
+        }
         if (!initSocHelper() || !setupSockets()) {
-            stop();
+            setToastNotice(LOC(STR_MULTI_ERR_SOCKET), 4000);
+            stopSession(false, false);
             return false;
         }
         if (netMode == NET_MODE_ONLINE) {
@@ -1286,9 +1424,14 @@ public:
             onlineServerAddr.sin_family = AF_INET;
             onlineServerAddr.sin_port = htons(onlineServerPort);
             onlineServerAddr.sin_addr.s_addr = resolvedOnlineIp;
+            if (resolvedOnlineIp == 0) {
+                setToastNotice(LOC(STR_MULTI_ERR_DNS), 4000);
+                stopSession(false, true);
+                return false;
+            }
         }
 
-        players[localSlot].ip = gethostid();
+        players[localSlot].ip = (netMode == NET_MODE_LAN) ? gethostid() : localClientId;
         sendPlayerUpdate();
         return true;
     }
@@ -1325,13 +1468,23 @@ private:
         struct sockaddr_in bindAddr;
         std::memset(&bindAddr, 0, sizeof(bindAddr));
         bindAddr.sin_family = AF_INET;
-        bindAddr.sin_port = htons(MULTI_UDP_PORT);
         bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+        bindAddr.sin_port = (netMode == NET_MODE_ONLINE) ? htons(0) : htons(MULTI_UDP_PORT);
 
         if (bind(udpSock, reinterpret_cast<struct sockaddr*>(&bindAddr), sizeof(bindAddr)) < 0) {
-            close(udpSock);
-            udpSock = -1;
-            return false;
+            if (netMode == NET_MODE_LAN) {
+                // Fallback a puerto efímero si 34567 está ocupado (ej. dos emuladores en el mismo PC)
+                bindAddr.sin_port = htons(0);
+                if (bind(udpSock, reinterpret_cast<struct sockaddr*>(&bindAddr), sizeof(bindAddr)) < 0) {
+                    close(udpSock);
+                    udpSock = -1;
+                    return false;
+                }
+            } else {
+                close(udpSock);
+                udpSock = -1;
+                return false;
+            }
         }
         setNonBlocking(udpSock);
 
@@ -1340,18 +1493,37 @@ private:
         bcastAddr.sin_port = htons(MULTI_UDP_PORT);
         bcastAddr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
 
-        tcpListenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (tcpListenSock >= 0) {
-            int topt = 1;
-            setsockopt(tcpListenSock, SOL_SOCKET, SO_REUSEADDR, &topt, sizeof(topt));
-            struct sockaddr_in tcpAddr;
-            std::memset(&tcpAddr, 0, sizeof(tcpAddr));
-            tcpAddr.sin_family = AF_INET;
-            tcpAddr.sin_port = htons(MULTI_TCP_PORT);
-            tcpAddr.sin_addr.s_addr = htonl(INADDR_ANY);
-            if (bind(tcpListenSock, reinterpret_cast<struct sockaddr*>(&tcpAddr), sizeof(tcpAddr)) == 0) {
-                listen(tcpListenSock, 4);
-                setNonBlocking(tcpListenSock);
+        std::memset(&subnetBcastAddr, 0, sizeof(subnetBcastAddr));
+        hasSubnetBcast = false;
+        if (netMode == NET_MODE_LAN) {
+            struct in_addr myIp = {0}, myMask = {0}, myBcast = {0};
+            if (SOCU_GetIPInfo(&myIp, &myMask, &myBcast) == 0 &&
+                myBcast.s_addr != 0 && myBcast.s_addr != INADDR_NONE) {
+                subnetBcastAddr.sin_family = AF_INET;
+                subnetBcastAddr.sin_port = htons(MULTI_UDP_PORT);
+                subnetBcastAddr.sin_addr = myBcast;
+                hasSubnetBcast = true;
+            }
+        }
+
+        // Solo abrir socket TCP de escucha cuando somos Host en LAN clásica
+        if (isHosting && netMode == NET_MODE_LAN) {
+            tcpListenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (tcpListenSock >= 0) {
+                int topt = 1;
+                setsockopt(tcpListenSock, SOL_SOCKET, SO_REUSEADDR, &topt, sizeof(topt));
+                struct sockaddr_in tcpAddr;
+                std::memset(&tcpAddr, 0, sizeof(tcpAddr));
+                tcpAddr.sin_family = AF_INET;
+                tcpAddr.sin_port = htons(MULTI_TCP_PORT);
+                tcpAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+                if (bind(tcpListenSock, reinterpret_cast<struct sockaddr*>(&tcpAddr), sizeof(tcpAddr)) == 0 &&
+                    listen(tcpListenSock, 4) == 0) {
+                    setNonBlocking(tcpListenSock);
+                } else {
+                    close(tcpListenSock);
+                    tcpListenSock = -1;
+                }
             }
         }
         return true;
@@ -1437,6 +1609,9 @@ public:
             hostAddr.sin_addr.s_addr = connectedHostIp;
             sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&hostAddr), sizeof(hostAddr));
         }
+        if (hasSubnetBcast) {
+            sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&subnetBcastAddr), sizeof(subnetBcastAddr));
+        }
         sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&bcastAddr), sizeof(bcastAddr));
     }
 
@@ -1453,6 +1628,9 @@ public:
             }
             return;
         }
+        if (hasSubnetBcast) {
+            sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&subnetBcastAddr), sizeof(subnetBcastAddr));
+        }
         sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&bcastAddr), sizeof(bcastAddr));
         for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
             if (players[i].active && players[i].ip != 0) {
@@ -1464,6 +1642,19 @@ public:
                 sendto(udpSock, data, len, 0, reinterpret_cast<struct sockaddr*>(&cliAddr), sizeof(cliAddr));
             }
         }
+    }
+
+    void sendServerPing() {
+        if (netMode != NET_MODE_ONLINE || udpSock < 0 || resolvedOnlineIp == 0) return;
+        PacketServerPing pkt;
+        std::memset(&pkt, 0, sizeof(pkt));
+        pkt.header.magic = MULTI_MAGIC_UDP;
+        pkt.header.type = PKT_SERVER_PING;
+        pkt.header.senderSlot = 0xFF;
+        pkt.header.seq = ++packetSeq;
+        pkt.timestampMs = static_cast<uint32_t>(osGetTime());
+        lastServerPingSentTick = pkt.timestampMs;
+        sendto(udpSock, &pkt, sizeof(pkt), 0, reinterpret_cast<struct sockaddr*>(&onlineServerAddr), sizeof(onlineServerAddr));
     }
 
     void sendDiscoverPing(bool isBrowserQuery = false) {
@@ -1483,6 +1674,9 @@ public:
         if (!isBrowserQuery && connectedHostIp != 0) {
             sendPacketToHost(&hdr, sizeof(hdr));
         } else {
+            if (hasSubnetBcast) {
+                sendto(udpSock, &hdr, sizeof(hdr), 0, reinterpret_cast<struct sockaddr*>(&subnetBcastAddr), sizeof(subnetBcastAddr));
+            }
             sendto(udpSock, &hdr, sizeof(hdr), 0, reinterpret_cast<struct sockaddr*>(&bcastAddr), sizeof(bcastAddr));
         }
     }
@@ -1501,7 +1695,7 @@ public:
         pkt.hostSlot = static_cast<uint8_t>(hostSlot);
         pkt.winCondition = static_cast<uint8_t>(winCondition);
         pkt.modMode = static_cast<uint8_t>(modMode);
-        pkt.hostRotate = hostRotate ? 1 : 0;
+        pkt.hostRotate = (netMode == NET_MODE_ONLINE) ? 0 : (hostRotate ? 1 : 0);
         pkt.matchInProgress = (isHosting && (matchStarted || matchInProgressFlag)) ? 1 : 0;
         pkt.hostChangingSong = (isHosting && hostChangingSong) ? 1 : 0;
         pkt.matchStartCountdown = matchStartCountdown;
@@ -1527,7 +1721,7 @@ public:
             pkt.slots[i].status = static_cast<uint8_t>(players[i].status);
             pkt.slots[i].downloadProgress = players[i].downloadProgress;
             std::strncpy(pkt.slots[i].name, players[i].name, sizeof(pkt.slots[i].name) - 1);
-            pkt.slots[i].ip = players[i].ip;
+            pkt.slots[i].ip = (netMode == NET_MODE_ONLINE) ? slotClientId[i] : players[i].ip;
             pkt.slots[i].mods = players[i].activeMods;
             pkt.slots[i].pingMs = players[i].pingMs;
         }
@@ -1549,11 +1743,14 @@ public:
             pkt.queue[q].lengthSec = static_cast<uint16_t>(mapQueue[q].lengthSec);
         }
 
+        pkt.roomId = currentRoomId;
         sendPacketToAllClients(&pkt, sizeof(pkt));
     }
 
     void sendPlayerUpdate() {
+        ensureLocalClientId();
         PacketPlayerUpdate pkt;
+        std::memset(&pkt, 0, sizeof(pkt));
         pkt.header.magic = MULTI_MAGIC_UDP;
         pkt.header.type = PKT_PLAYER_UPDATE;
         pkt.header.senderSlot = static_cast<uint8_t>(localSlot);
@@ -1564,6 +1761,8 @@ public:
         pkt.status = static_cast<uint8_t>(players[localSlot].status);
         pkt.downloadProgress = players[localSlot].downloadProgress;
         pkt.mods = players[localSlot].activeMods;
+        pkt.targetRoomId = targetOnlineRoomId;
+        pkt.clientId = localClientId;
 
         sendPacketToHost(&pkt, sizeof(pkt));
     }
@@ -1680,12 +1879,13 @@ public:
     // AUTO-DESCARGA DE CANCIONES (UDS / TCP)
     // ========================================================================
     void startMapDownload(uint32_t hostIp = 0) {
-        if (netMode == NET_MODE_UDS && udsInitialized) {
+        if ((netMode == NET_MODE_UDS && udsInitialized) ||
+            (netMode == NET_MODE_ONLINE && udpSock >= 0 && resolvedOnlineIp != 0)) {
             if (players[localSlot].status == STATUS_DOWNLOADING) return;
             closeUdsDownload();
 
             u16 targetNode = UDS_HOST_NETWORKNODEID;
-            if (isHost()) {
+            if (netMode == NET_MODE_UDS && isHost()) {
                 int srcSlot = activeBeatmap.suggestedBySlot;
                 if (srcSlot <= 0 || srcSlot >= MULTI_MAX_PLAYERS || !players[srcSlot].active ||
                     players[srcSlot].status == STATUS_MISSING_MAP || players[srcSlot].status == STATUS_DOWNLOADING) {
@@ -1711,11 +1911,12 @@ public:
             req.header.type = PKT_FILE_REQ;
             req.header.senderSlot = static_cast<uint8_t>(localSlot);
             req.header.seq = ++packetSeq;
-            udsSendTo(udsDlSourceNode, UDS_DATA_CHANNEL, UDS_SENDFLAG_Default, &req, sizeof(req));
+            sendChunkPacket(udsDlSourceNode, &req, sizeof(req));
 
             players[localSlot].status = STATUS_DOWNLOADING;
             players[localSlot].downloadProgress = 0;
-            udsDlLastChunkTick = osGetTime();
+            udsDlLastChunkTick = static_cast<uint32_t>(osGetTime());
+            udsDlStartTick = udsDlLastChunkTick;
             if (isHost()) {
                 broadcastLobbyState();
             } else {
@@ -1744,10 +1945,12 @@ public:
         if (res < 0 && errno != EINPROGRESS && errno != EWOULDBLOCK) {
             close(tcpClientSock);
             tcpClientSock = -1;
+            setToastNotice(LOC(STR_MULTI_ERR_CONNECT), 3500);
             return;
         }
 
         tcpState = TCP_CONNECTING;
+        tcpConnectStartTick = static_cast<uint32_t>(osGetTime());
         dlBytesReceived = 0;
         dlOsuBytesWritten = 0;
         dlAudioBytesWritten = 0;
@@ -1758,7 +1961,7 @@ public:
 
 private:
     void handleUdsFileReq(u16 srcNode) {
-        if (!udsInitialized) return;
+        if (!canUseChunkTransfer()) return;
 
         std::string osuFullPath = hostExactOsuPath;
         if (osuFullPath.empty()) {
@@ -1858,14 +2061,16 @@ private:
         std::strncpy(fh.bgFileName, bBg.c_str(), sizeof(fh.bgFileName) - 1);
         fh.bgFileSize = static_cast<uint32_t>(bgSz);
 
-        udsSendTo(srcNode, UDS_DATA_CHANNEL, UDS_SENDFLAG_Default, &fh, sizeof(fh));
+        sendChunkPacket(srcNode, &fh, sizeof(fh));
     }
 
     void handleUdsFileAck(uint32_t reqChunk) {
-        if (!udsInitialized || udsSrvTargetNode == 0) return;
+        if (!canUseChunkTransfer()) return;
+        if (netMode == NET_MODE_UDS && udsSrvTargetNode == 0) return;
 
-        // Enviar ráfaga controlada de hasta 2 chunks UDS (2 KB) por cada ACK para evitar saturación de buffer UDS
-        for (int b = 0; b < 2 && (reqChunk + b) < udsSrvTotalChunks; ++b) {
+        // Ráfaga controlada: 4 chunks (4 KB) en Online UDP, 2 chunks (2 KB) en UDS
+        int burst = (netMode == NET_MODE_ONLINE) ? 4 : 2;
+        for (int b = 0; b < burst && (reqChunk + b) < udsSrvTotalChunks; ++b) {
             uint32_t cIdx = reqChunk + b;
             PacketFileChunk chunk;
             chunk.header.magic = MULTI_MAGIC_UDP;
@@ -1908,19 +2113,19 @@ private:
             }
 
             size_t sendLen = sizeof(NetHeader) + sizeof(uint32_t) * 2 + sizeof(uint16_t) + sizeof(uint8_t) + chunk.chunkSize;
-            udsSendTo(udsSrvTargetNode, UDS_DATA_CHANNEL, UDS_SENDFLAG_Default, &chunk, sendLen);
+            sendChunkPacket(udsSrvTargetNode, &chunk, sendLen);
         }
     }
 
     void handleUdsFileHeader(const PacketFileHeader* fh, u16 senderNode = 0) {
-        if (!udsInitialized || players[localSlot].status != STATUS_DOWNLOADING) return;
+        if (!canUseChunkTransfer() || players[localSlot].status != STATUS_DOWNLOADING) return;
 
-        std::string folder = extractFolderName(fh->folderName);
+        std::string folder = extractFolderName(safeFixedStr(fh->folderName, sizeof(fh->folderName)));
         std::string targetDir = "sdmc:/3ds/circl3ds/songs/" + folder + "/";
         OszExtractor::ensureDirectoryRecursive(targetDir);
 
-        std::string osuFile = extractBaseFilename(fh->osuFileName);
-        std::string audioFile = extractBaseFilename(fh->audioFileName);
+        std::string osuFile = extractBaseFilename(safeFixedStr(fh->osuFileName, sizeof(fh->osuFileName)));
+        std::string audioFile = extractBaseFilename(safeFixedStr(fh->audioFileName, sizeof(fh->audioFileName)));
 
         closeUdsDownload();
         std::string osuPath = targetDir + osuFile;
@@ -1932,7 +2137,7 @@ private:
         udsDlOsuFile = std::fopen(osuPath.c_str(), "wb");
         udsDlAudioFile = std::fopen(audioPath.c_str(), "wb");
         if (fh->bgFileSize > 0 && fh->bgFileName[0] != '\0') {
-            std::string bgFile = extractBaseFilename(fh->bgFileName);
+            std::string bgFile = extractBaseFilename(safeFixedStr(fh->bgFileName, sizeof(fh->bgFileName)));
             udsDlCurrentBgPath = targetDir + bgFile;
             udsDlBgFile = std::fopen(udsDlCurrentBgPath.c_str(), "wb");
         }
@@ -1941,7 +2146,7 @@ private:
         udsDlTotalChunks = fh->totalChunks;
         udsDlTotalBytes = fh->totalBytes;
         udsDlBytesWritten = 0;
-        udsDlLastChunkTick = osGetTime();
+        udsDlLastChunkTick = static_cast<uint32_t>(osGetTime());
         if (senderNode > 0) {
             udsDlSourceNode = senderNode;
         }
@@ -1955,11 +2160,12 @@ private:
         ack.header.senderSlot = static_cast<uint8_t>(localSlot);
         ack.header.seq = ++packetSeq;
         ack.requestedChunkIndex = 0;
-        udsSendTo(udsDlSourceNode, UDS_DATA_CHANNEL, UDS_SENDFLAG_Default, &ack, sizeof(ack));
+        sendChunkPacket(udsDlSourceNode, &ack, sizeof(ack));
     }
 
     void handleUdsFileChunk(const PacketFileChunk* chunk) {
-        if (!udsInitialized || players[localSlot].status != STATUS_DOWNLOADING) return;
+        if (!canUseChunkTransfer() || players[localSlot].status != STATUS_DOWNLOADING) return;
+        if (chunk->chunkSize > sizeof(chunk->payload)) return;
 
         if (chunk->chunkIndex == udsDlExpectedChunk) {
             if (chunk->fileTarget == 0 && udsDlOsuFile) {
@@ -1972,15 +2178,16 @@ private:
 
             udsDlBytesWritten += chunk->chunkSize;
             udsDlExpectedChunk++;
-            udsDlLastChunkTick = osGetTime();
+            udsDlLastChunkTick = static_cast<uint32_t>(osGetTime());
 
             if (udsDlTotalChunks > 0) {
                 float pct = (static_cast<float>(udsDlExpectedChunk) / static_cast<float>(udsDlTotalChunks)) * 100.0f;
                 players[localSlot].downloadProgress = static_cast<uint8_t>(std::min(100.0f, pct));
             }
 
+            uint32_t burst = (netMode == NET_MODE_ONLINE) ? 4u : 2u;
             if (udsDlExpectedChunk >= udsDlTotalChunks) {
-                // Descarga UDS completa con éxito
+                // Descarga completa con éxito
                 closeUdsDownload();
                 lastDownloadedOsuPath = udsDlCurrentOsuPath;
                 lastDownloadedAudioPath = udsDlCurrentAudioPath;
@@ -1994,15 +2201,14 @@ private:
                 } else {
                     sendPlayerUpdate();
                 }
-            } else if ((udsDlExpectedChunk % 2) == 0) {
-                // Solicitar siguiente bloque de 2 chunks
+            } else if ((udsDlExpectedChunk % burst) == 0) {
                 PacketFileAck ack;
                 ack.header.magic = MULTI_MAGIC_UDP;
                 ack.header.type = PKT_FILE_ACK;
                 ack.header.senderSlot = static_cast<uint8_t>(localSlot);
                 ack.header.seq = ++packetSeq;
                 ack.requestedChunkIndex = udsDlExpectedChunk;
-                udsSendTo(udsDlSourceNode, UDS_DATA_CHANNEL, UDS_SENDFLAG_Default, &ack, sizeof(ack));
+                sendChunkPacket(udsDlSourceNode, &ack, sizeof(ack));
             }
         }
     }
@@ -2011,6 +2217,13 @@ private:
         if (tcpState == TCP_IDLE) return;
 
         if (tcpState == TCP_CONNECTING) {
+            if (tcpConnectStartTick != 0 && (static_cast<uint32_t>(osGetTime()) - tcpConnectStartTick > 10000u)) {
+                closeTcpDownload();
+                players[localSlot].status = STATUS_MISSING_MAP;
+                setToastNotice(LOC(STR_MULTI_ERR_CONNECT), 3500);
+                sendPlayerUpdate();
+                return;
+            }
             fd_set wset;
             FD_ZERO(&wset);
             FD_SET(tcpClientSock, &wset);
@@ -2026,6 +2239,7 @@ private:
                 } else {
                     closeTcpDownload();
                     players[localSlot].status = STATUS_MISSING_MAP;
+                    setToastNotice(LOC(STR_MULTI_ERR_CONNECT), 3500);
                     sendPlayerUpdate();
                 }
             }
@@ -2040,12 +2254,12 @@ private:
                 dlBytesReceived += static_cast<size_t>(n);
                 if (dlBytesReceived >= sizeof(currentDlHeader)) {
                     if (currentDlHeader.magic == MULTI_MAGIC_TCP && currentDlHeader.totalBytes > 0) {
-                        std::string folder = extractFolderName(currentDlHeader.folderName);
+                        std::string folder = extractFolderName(safeFixedStr(currentDlHeader.folderName, sizeof(currentDlHeader.folderName)));
                         std::string targetDir = "sdmc:/3ds/circl3ds/songs/" + folder + "/";
                         OszExtractor::ensureDirectoryRecursive(targetDir);
 
-                        std::string osuFile = extractBaseFilename(currentDlHeader.osuFileName);
-                        std::string audioFile = extractBaseFilename(currentDlHeader.audioFileName);
+                        std::string osuFile = extractBaseFilename(safeFixedStr(currentDlHeader.osuFileName, sizeof(currentDlHeader.osuFileName)));
+                        std::string audioFile = extractBaseFilename(safeFixedStr(currentDlHeader.audioFileName, sizeof(currentDlHeader.audioFileName)));
 
                         if (dlOsuFile) { std::fclose(dlOsuFile); dlOsuFile = nullptr; }
                         if (dlAudioFile) { std::fclose(dlAudioFile); dlAudioFile = nullptr; }
@@ -2192,32 +2406,40 @@ private:
 
                 srvTotalSent = 0;
                 srvTotalToSend = sizeof(srvHeader) + srvHeader.totalBytes;
-                send(tcpTransferSock, &srvHeader, sizeof(srvHeader), 0);
+                std::memcpy(srvSendBuf, &srvHeader, sizeof(srvHeader));
+                srvSendLen = sizeof(srvHeader);
+                srvSendOff = 0;
             }
             return;
         }
 
         if (tcpTransferSock >= 0) {
-            uint8_t buffer[16384];
             for (int iter = 0; iter < 4; ++iter) {
-                size_t readLen = 0;
-                if (srvOsuFile && !std::feof(srvOsuFile)) {
-                    readLen = std::fread(buffer, 1, sizeof(buffer), srvOsuFile);
-                } else if (srvAudioFile && !std::feof(srvAudioFile)) {
-                    readLen = std::fread(buffer, 1, sizeof(buffer), srvAudioFile);
-                }
-
-                if (readLen > 0) {
-                    ssize_t sent = send(tcpTransferSock, buffer, readLen, 0);
-                    if (sent > 0) {
-                        srvTotalSent += static_cast<size_t>(sent);
-                    } else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                        break;
-                    } else {
+                if (srvSendOff >= srvSendLen) {
+                    srvSendOff = 0;
+                    srvSendLen = 0;
+                    if (srvOsuFile && !std::feof(srvOsuFile)) {
+                        srvSendLen = std::fread(srvSendBuf, 1, sizeof(srvSendBuf), srvOsuFile);
+                    } else if (srvAudioFile && !std::feof(srvAudioFile)) {
+                        srvSendLen = std::fread(srvSendBuf, 1, sizeof(srvSendBuf), srvAudioFile);
+                    }
+                    if (srvSendLen == 0) {
+                        srvSendLen = 0;
+                        srvSendOff = 0;
                         closeTcpServerTransfer();
                         return;
                     }
+                }
+
+                ssize_t sent = send(tcpTransferSock, srvSendBuf + srvSendOff, srvSendLen - srvSendOff, 0);
+                if (sent > 0) {
+                    srvSendOff += static_cast<size_t>(sent);
+                    srvTotalSent += static_cast<size_t>(sent);
+                } else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                    break;
                 } else {
+                    srvSendLen = 0;
+                    srvSendOff = 0;
                     closeTcpServerTransfer();
                     return;
                 }
@@ -2229,10 +2451,10 @@ private:
         if (udpSock < 0) return;
         uint8_t recvBuf[2048];
         struct sockaddr_in fromAddr;
-        socklen_t fromLen = sizeof(fromAddr);
-        uint32_t now = osGetTime();
+        uint32_t now = static_cast<uint32_t>(osGetTime());
 
         while (true) {
+            socklen_t fromLen = sizeof(fromAddr);
             ssize_t n = recvfrom(udpSock, recvBuf, sizeof(recvBuf), 0,
                                  reinterpret_cast<struct sockaddr*>(&fromAddr), &fromLen);
             if (n <= 0) break;
@@ -2241,48 +2463,71 @@ private:
             const NetHeader* hdr = reinterpret_cast<const NetHeader*>(recvBuf);
             if (hdr->magic != MULTI_MAGIC_UDP) continue;
 
-            if (hdr->type == PKT_LOBBY_STATE && n >= static_cast<ssize_t>(sizeof(PacketLobbyState))) {
+            if (hdr->type == PKT_SERVER_PONG && n >= static_cast<ssize_t>(sizeof(PacketServerPing))) {
+                const auto* pong = reinterpret_cast<const PacketServerPing*>(recvBuf);
+                uint32_t rtt = now - pong->timestampMs;
+                if (rtt == 0) rtt = 1;
+                if (rtt > 9999) rtt = 9999;
+                serverPingMs = static_cast<uint16_t>(rtt);
+                serverReachable = true;
+                lastServerPongTick = now;
+                continue;
+            }
+
+            if (hdr->type == PKT_LOBBY_STATE && n >= static_cast<ssize_t>(sizeof(PacketLobbyState) - sizeof(uint32_t))) {
                 const auto* st = reinterpret_cast<const PacketLobbyState*>(recvBuf);
+                uint32_t pktRoomId = (n >= static_cast<ssize_t>(sizeof(PacketLobbyState))) ? st->roomId : 0;
                 uint32_t fromIp = fromAddr.sin_addr.s_addr;
                 uint16_t fromPort = ntohs(fromAddr.sin_port);
+                uint8_t safeHostSlot = (st->hostSlot < MULTI_MAX_PLAYERS) ? st->hostSlot : 0;
 
                 int count = 0;
                 for (int i = 0; i < MULTI_MAX_PLAYERS; ++i) {
                     if (st->slots[i].active) count++;
                 }
                 std::string hName = "Host";
-                if (st->hostSlot < MULTI_MAX_PLAYERS && st->slots[st->hostSlot].active) {
-                    hName = st->slots[st->hostSlot].name;
+                if (st->slots[safeHostSlot].active) {
+                    hName = safeFixedStr(st->slots[safeHostSlot].name, sizeof(st->slots[safeHostSlot].name));
                 }
+                uint16_t rmPing = (netMode == NET_MODE_ONLINE && serverReachable) ? serverPingMs : st->slots[safeHostSlot].pingMs;
+                std::string rTitle = safeFixedStr(st->roomTitle, sizeof(st->roomTitle));
+                std::string mTitle = safeFixedStr(st->mapTitle, sizeof(st->mapTitle));
+                std::string mArtist = safeFixedStr(st->mapArtist, sizeof(st->mapArtist));
+                std::string mVer = safeFixedStr(st->mapVersion, sizeof(st->mapVersion));
 
                 bool found = false;
                 MultiNetworkMode curRoomMode = (netMode == NET_MODE_ONLINE) ? NET_MODE_ONLINE : NET_MODE_LAN;
                 for (size_t i = 0; i < discoveredRooms.size(); ++i) {
-                    if (discoveredRooms[i].mode == curRoomMode && discoveredRooms[i].hostIp == fromIp) {
-                        discoveredRooms[i].roomTitle = st->roomTitle;
+                    bool isMatch = (curRoomMode == NET_MODE_ONLINE)
+                        ? (pktRoomId != 0 ? (discoveredRooms[i].mode == NET_MODE_ONLINE && discoveredRooms[i].roomId == pktRoomId)
+                                          : (discoveredRooms[i].mode == NET_MODE_ONLINE && discoveredRooms[i].hostIp == fromIp && discoveredRooms[i].roomTitle == rTitle))
+                        : (discoveredRooms[i].mode == curRoomMode && discoveredRooms[i].hostIp == fromIp);
+                    if (isMatch) {
+                        discoveredRooms[i].roomTitle = rTitle;
                         discoveredRooms[i].hostName = hName;
-                        discoveredRooms[i].mapTitle = st->mapTitle;
-                        discoveredRooms[i].mapArtist = st->mapArtist;
-                        discoveredRooms[i].mapVersion = st->mapVersion;
+                        discoveredRooms[i].mapTitle = mTitle;
+                        discoveredRooms[i].mapArtist = mArtist;
+                        discoveredRooms[i].mapVersion = mVer;
                         discoveredRooms[i].mapStars = st->mapStars;
                         discoveredRooms[i].playerCount = count;
                         discoveredRooms[i].winCondition = static_cast<WinCondition>(st->winCondition);
                         discoveredRooms[i].modMode = static_cast<ModMode>(st->modMode);
                         discoveredRooms[i].lastSeenTick = now;
-                        discoveredRooms[i].pingMs = st->slots[st->hostSlot].pingMs;
+                        discoveredRooms[i].pingMs = rmPing;
+                        discoveredRooms[i].roomId = pktRoomId;
                         found = true;
                         break;
                     }
                 }
                 if (!found) {
                     discoveredRooms.push_back(DiscoveredRoom(
-                        fromIp, fromPort, st->roomTitle, hName,
-                        st->mapTitle, st->mapArtist, st->mapVersion,
+                        fromIp, fromPort, rTitle, hName,
+                        mTitle, mArtist, mVer,
                         st->mapStars, count, MULTI_MAX_PLAYERS,
                         static_cast<WinCondition>(st->winCondition),
                         static_cast<ModMode>(st->modMode),
-                        now, st->slots[st->hostSlot].pingMs,
-                        curRoomMode
+                        now, rmPing,
+                        curRoomMode, pktRoomId
                     ));
                 }
             }
@@ -2433,6 +2678,36 @@ public:
 
             updateTcpDownload();
             updateTcpServer();
+
+            // Retransmisión / timeout durante descarga Online UDP (1.2s retry, 15s abort)
+            if (netMode == NET_MODE_ONLINE && players[localSlot].status == STATUS_DOWNLOADING) {
+                uint32_t nowMs = static_cast<uint32_t>(osGetTime());
+                if (udsDlStartTick != 0 && (nowMs - udsDlStartTick > 15000u)) {
+                    closeUdsDownload();
+                    players[localSlot].status = STATUS_MISSING_MAP;
+                    players[localSlot].downloadProgress = 0;
+                    setToastNotice(LOC(STR_MULTI_ERR_CONNECT), 3500);
+                    sendPlayerUpdate();
+                } else if (nowMs - udsDlLastChunkTick > 1200u) {
+                    if (udsDlTotalChunks == 0) {
+                        PacketFileReq req;
+                        req.header.magic = MULTI_MAGIC_UDP;
+                        req.header.type = PKT_FILE_REQ;
+                        req.header.senderSlot = static_cast<uint8_t>(localSlot);
+                        req.header.seq = ++packetSeq;
+                        sendChunkPacket(udsDlSourceNode, &req, sizeof(req));
+                    } else {
+                        PacketFileAck ack;
+                        ack.header.magic = MULTI_MAGIC_UDP;
+                        ack.header.type = PKT_FILE_ACK;
+                        ack.header.senderSlot = static_cast<uint8_t>(localSlot);
+                        ack.header.seq = ++packetSeq;
+                        ack.requestedChunkIndex = udsDlExpectedChunk;
+                        sendChunkPacket(udsDlSourceNode, &ack, sizeof(ack));
+                    }
+                    udsDlLastChunkTick = nowMs;
+                }
+            }
         }
 
         // 3. Tareas periódicas del Host
@@ -2442,12 +2717,13 @@ public:
                 lastBroadcastTick = curTick;
             }
 
-            if (netMode == NET_MODE_LAN) {
+            if (netMode == NET_MODE_LAN || netMode == NET_MODE_ONLINE) {
                 for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
                     if (players[i].active && (curTick - players[i].lastPacketTick > 20000)) {
                         players[i].active = false;
                         players[i].status = SLOT_EMPTY;
                         players[i].name[0] = '\0';
+                        slotClientId[i] = 0;
                         broadcastLobbyState();
                     }
                 }
@@ -2564,9 +2840,21 @@ private:
                 players[s].active = false;
                 players[s].status = SLOT_EMPTY;
                 players[s].name[0] = '\0';
+                slotClientId[s] = 0;
                 if (netMode == NET_MODE_UDS) updateUdsBeacon();
                 broadcastLobbyState();
             }
+            return;
+        }
+
+        if (hdr->type == PKT_SERVER_PONG && len >= sizeof(PacketServerPing)) {
+            const auto* pong = reinterpret_cast<const PacketServerPing*>(data);
+            uint32_t rtt = now - pong->timestampMs;
+            if (rtt == 0) rtt = 1;
+            if (rtt > 9999) rtt = 9999;
+            serverPingMs = static_cast<uint16_t>(rtt);
+            serverReachable = true;
+            lastServerPongTick = now;
             return;
         }
 
@@ -2582,6 +2870,10 @@ private:
         if (isHost()) {
             if (hdr->type == PKT_DISCOVER_PING) {
                 if (hdr->senderSlot == 0xFF) {
+                    broadcastLobbyState();
+                    return;
+                }
+                if (netMode == NET_MODE_ONLINE) {
                     broadcastLobbyState();
                     return;
                 }
@@ -2620,16 +2912,52 @@ private:
                 return;
             }
 
-            if (hdr->type == PKT_PLAYER_UPDATE && len >= sizeof(PacketPlayerUpdate)) {
+            if (hdr->type == PKT_PLAYER_UPDATE && len >= (sizeof(PacketPlayerUpdate) - 8)) {
                 const auto* pu = reinterpret_cast<const PacketPlayerUpdate*>(data);
+                uint32_t pktClientId = (len >= sizeof(PacketPlayerUpdate)) ? pu->clientId : 0;
+                std::string puName = safeFixedStr(pu->name, sizeof(pu->name));
                 int s = -1;
 
                 if (netMode == NET_MODE_UDS && srcNodeId > 0 && srcNodeId <= MULTI_MAX_PLAYERS) {
                     s = srcNodeId - 1;
-                } else {
-                    if (pu->name[0] != '\0') {
+                } else if (netMode == NET_MODE_ONLINE) {
+                    // Online relay comparte fromIp para todos: usar clientId único, NUNCA fromIp
+                    if (pktClientId != 0) {
                         for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
-                            if (players[i].active && std::strcmp(players[i].name, pu->name) == 0) {
+                            if (players[i].active && slotClientId[i] == pktClientId) {
+                                s = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (s == -1 && pktClientId == 0 && !puName.empty()) {
+                        for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
+                            if (players[i].active && slotClientId[i] == 0 && std::strcmp(players[i].name, puName.c_str()) == 0) {
+                                s = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (s == -1) {
+                        for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
+                            if (!players[i].active) {
+                                s = i;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    if (pktClientId != 0) {
+                        for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
+                            if (players[i].active && slotClientId[i] == pktClientId) {
+                                s = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (s == -1 && !puName.empty()) {
+                        for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
+                            if (players[i].active && std::strcmp(players[i].name, puName.c_str()) == 0) {
                                 s = i;
                                 break;
                             }
@@ -2637,7 +2965,7 @@ private:
                     }
                     if (s == -1 && fromIp != 0) {
                         for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
-                            if (players[i].active && players[i].ip == fromIp) {
+                            if (players[i].active && players[i].ip == fromIp && players[i].port == fromPort) {
                                 s = i;
                                 break;
                             }
@@ -2663,11 +2991,14 @@ private:
                     players[s].lastPacketTick = now;
                     players[s].status = static_cast<PlayerStatus>(pu->status);
                     players[s].downloadProgress = pu->downloadProgress;
+                    if (pktClientId != 0) {
+                        slotClientId[s] = pktClientId;
+                    }
                     if (modMode == MODS_FREEMOD) {
                         players[s].activeMods = pu->mods;
                     }
-                    if (pu->name[0] != '\0') {
-                        std::strncpy(players[s].name, pu->name, sizeof(players[s].name) - 1);
+                    if (!puName.empty()) {
+                        std::strncpy(players[s].name, puName.c_str(), sizeof(players[s].name) - 1);
                         players[s].name[sizeof(players[s].name) - 1] = '\0';
                     }
                     broadcastLobbyState();
@@ -2682,8 +3013,13 @@ private:
                     players[s].lastPacketTick = now;
                 }
                 QueuedBeatmap qm(
-                    qa->item.title, qa->item.artist, qa->item.version,
-                    "", qa->item.folder, qa->item.osuFile, qa->item.audioFile,
+                    safeFixedStr(qa->item.title, sizeof(qa->item.title)),
+                    safeFixedStr(qa->item.artist, sizeof(qa->item.artist)),
+                    safeFixedStr(qa->item.version, sizeof(qa->item.version)),
+                    "",
+                    safeFixedStr(qa->item.folder, sizeof(qa->item.folder)),
+                    safeFixedStr(qa->item.osuFile, sizeof(qa->item.osuFile)),
+                    safeFixedStr(qa->item.audioFile, sizeof(qa->item.audioFile)),
                     qa->item.starRating, qa->item.bpm, qa->item.lengthSec,
                     s
                 );
@@ -2694,23 +3030,27 @@ private:
         }
 
         // --- CLIENTE RECIBE ESTADO DEL LOBBY DEL HOST ---
-        if (!isHost() && hdr->type == PKT_LOBBY_STATE && len >= sizeof(PacketLobbyState)) {
+        if (!isHost() && hdr->type == PKT_LOBBY_STATE && len >= (sizeof(PacketLobbyState) - sizeof(uint32_t))) {
             const auto* st = reinterpret_cast<const PacketLobbyState*>(data);
             if (fromIp != 0) connectedHostIp = fromIp;
-            roomTitle = st->roomTitle;
-            hostSlot = st->hostSlot;
+            if (len >= sizeof(PacketLobbyState) && netMode == NET_MODE_ONLINE && st->roomId != 0) {
+                currentRoomId = st->roomId;
+                targetOnlineRoomId = st->roomId;
+            }
+            roomTitle = safeFixedStr(st->roomTitle, sizeof(st->roomTitle));
+            hostSlot = (st->hostSlot < MULTI_MAX_PLAYERS) ? st->hostSlot : 0;
             winCondition = static_cast<WinCondition>(st->winCondition);
             modMode = static_cast<ModMode>(st->modMode);
-            hostRotate = (st->hostRotate != 0);
+            hostRotate = (netMode == NET_MODE_ONLINE) ? false : (st->hostRotate != 0);
             hostChangingSong = (st->hostChangingSong != 0);
 
-            activeBeatmap.title = st->mapTitle;
-            activeBeatmap.artist = st->mapArtist;
-            activeBeatmap.version = st->mapVersion;
-            activeBeatmap.creator = st->mapCreator;
-            activeBeatmap.folderPath = st->mapFolder;
-            activeBeatmap.osuFilename = st->mapOsuFile;
-            activeBeatmap.audioFilename = st->mapAudioFile;
+            activeBeatmap.title = safeFixedStr(st->mapTitle, sizeof(st->mapTitle));
+            activeBeatmap.artist = safeFixedStr(st->mapArtist, sizeof(st->mapArtist));
+            activeBeatmap.version = safeFixedStr(st->mapVersion, sizeof(st->mapVersion));
+            activeBeatmap.creator = safeFixedStr(st->mapCreator, sizeof(st->mapCreator));
+            activeBeatmap.folderPath = safeFixedStr(st->mapFolder, sizeof(st->mapFolder));
+            activeBeatmap.osuFilename = safeFixedStr(st->mapOsuFile, sizeof(st->mapOsuFile));
+            activeBeatmap.audioFilename = safeFixedStr(st->mapAudioFile, sizeof(st->mapAudioFile));
             activeBeatmap.starRating = st->mapStars;
             activeBeatmap.bpm = st->mapBpm;
             activeBeatmap.lengthSec = st->mapLengthSec;
@@ -2719,11 +3059,21 @@ private:
             if (netMode == NET_MODE_UDS && localNodeId >= 2 && localNodeId <= MULTI_MAX_PLAYERS) {
                 foundSlot = localNodeId - 1;
             } else {
-                for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
-                    if (st->slots[i].active && i != hostSlot) {
-                        if (std::strcmp(st->slots[i].name, localPlayerName.c_str()) == 0) {
+                if (netMode == NET_MODE_ONLINE && localClientId != 0) {
+                    for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
+                        if (st->slots[i].active && i != hostSlot && st->slots[i].ip == localClientId) {
                             foundSlot = i;
                             break;
+                        }
+                    }
+                }
+                if (foundSlot == -1) {
+                    for (int i = 1; i < MULTI_MAX_PLAYERS; ++i) {
+                        if (st->slots[i].active && i != hostSlot) {
+                            if (safeFixedStr(st->slots[i].name, sizeof(st->slots[i].name)) == localPlayerName) {
+                                foundSlot = i;
+                                break;
+                            }
                         }
                     }
                 }
@@ -2743,14 +3093,15 @@ private:
                     std::strncpy(players[i].name, localPlayerName.c_str(), sizeof(players[i].name) - 1);
                     players[i].name[sizeof(players[i].name) - 1] = '\0';
                     players[i].ip = st->slots[i].ip;
-                    players[i].pingMs = (netMode == NET_MODE_UDS) ? 5 : st->slots[i].pingMs;
+                    players[i].pingMs = (netMode == NET_MODE_UDS) ? 5 : ((netMode == NET_MODE_ONLINE && serverReachable) ? serverPingMs : st->slots[i].pingMs);
                 } else {
                     players[i].active = (st->slots[i].active != 0);
                     players[i].isLocal = false;
                     players[i].isHost = (st->slots[i].isHost != 0);
                     players[i].ip = st->slots[i].ip;
                     players[i].pingMs = (netMode == NET_MODE_UDS) ? 5 : st->slots[i].pingMs;
-                    std::strncpy(players[i].name, st->slots[i].name, sizeof(players[i].name) - 1);
+                    std::string sName = safeFixedStr(st->slots[i].name, sizeof(st->slots[i].name));
+                    std::strncpy(players[i].name, sName.c_str(), sizeof(players[i].name) - 1);
                     players[i].name[sizeof(players[i].name) - 1] = '\0';
                     players[i].status = static_cast<PlayerStatus>(st->slots[i].status);
                     players[i].downloadProgress = st->slots[i].downloadProgress;
@@ -2761,8 +3112,13 @@ private:
             mapQueue.clear();
             for (uint8_t q = 0; q < st->queueCount && q < MULTI_MAX_QUEUE; ++q) {
                 QueuedBeatmap qm(
-                    st->queue[q].title, st->queue[q].artist, st->queue[q].version,
-                    "", st->queue[q].folder, st->queue[q].osuFile, st->queue[q].audioFile,
+                    safeFixedStr(st->queue[q].title, sizeof(st->queue[q].title)),
+                    safeFixedStr(st->queue[q].artist, sizeof(st->queue[q].artist)),
+                    safeFixedStr(st->queue[q].version, sizeof(st->queue[q].version)),
+                    "",
+                    safeFixedStr(st->queue[q].folder, sizeof(st->queue[q].folder)),
+                    safeFixedStr(st->queue[q].osuFile, sizeof(st->queue[q].osuFile)),
+                    safeFixedStr(st->queue[q].audioFile, sizeof(st->queue[q].audioFile)),
                     st->queue[q].starRating, st->queue[q].bpm, st->queue[q].lengthSec, 0
                 );
                 mapQueue.push_back(qm);
@@ -2980,8 +3336,8 @@ public:
             mapQueue.erase(mapQueue.begin());
         }
 
-        // Rotación de Host solo permitida en LAN (en UDS el Nodo 1 es AP fijado por hardware 3DS)
-        if (hostRotate && netMode != NET_MODE_UDS) {
+        // Rotación de Host solo permitida en LAN (en UDS el Nodo 1 es hardware; en Online el relay vincula la sala al host)
+        if (hostRotate && netMode == NET_MODE_LAN) {
             int nextHost = (hostSlot + 1) % MULTI_MAX_PLAYERS;
             int attempts = 0;
             while (!players[nextHost].active && attempts < MULTI_MAX_PLAYERS) {

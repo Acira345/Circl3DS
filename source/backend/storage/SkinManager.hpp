@@ -87,10 +87,27 @@ class SkinManager {
 public:
     std::vector<SkinProfile> skins;
     int extractedOskCount = 0;
+    bool customSkinsScanned = false;
+
+    SkinManager() {
+        addBuiltInPresets();
+    }
+
+    const SkinProfile& getSkinSafe(int index) const {
+        if (skins.empty()) {
+            static const SkinProfile kFallback = makeClassicPreset();
+            return kFallback;
+        }
+        if (index < 0 || index >= static_cast<int>(skins.size())) {
+            return skins[0];
+        }
+        return skins[static_cast<size_t>(index)];
+    }
 
     void initAndScan() {
         skins.clear();
         extractedOskCount = 0;
+        customSkinsScanned = false;
 
         OszExtractor::ensureDirectoryRecursive("sdmc:/3ds/circl3ds/skins");
 
@@ -118,30 +135,33 @@ public:
         // 2. Escanear carpetas de skins personalizados (nueva y legacy)
         scanSkinsDirectory("sdmc:/3ds/circl3ds/skins/");
         scanSkinsDirectory("sdmc:/3ds/osu-3ds/skins/");
+        customSkinsScanned = true;
     }
 
 private:
+    static SkinProfile makeClassicPreset() {
+        SkinProfile s;
+        s.name = "Circl Classic";
+        s.author = "Built-in";
+        s.synthPreset = 0;
+        s.comboColors = {
+            RGBColor(255, 115, 180),
+            RGBColor(90, 235, 140),
+            RGBColor(70, 180, 255),
+            RGBColor(255, 180, 70)
+        };
+        s.sliderBorderColor = RGBColor(255, 255, 255);
+        s.hasSliderTrackOverride = false;
+        s.cursorColor = RGBColor(255, 220, 80);
+        s.cursorTrailColor = RGBColor(255, 180, 90);
+        s.darkCircleCenter = false;
+        s.ringThickness = 2.0f;
+        return s;
+    }
+
     void addBuiltInPresets() {
-        // Preset 1: osu! Classic
-        {
-            SkinProfile s;
-            s.name = "Circl Classic";
-            s.author = "Built-in";
-            s.synthPreset = 0;
-            s.comboColors = {
-                RGBColor(255, 115, 180),
-                RGBColor(90, 235, 140),
-                RGBColor(70, 180, 255),
-                RGBColor(255, 180, 70)
-            };
-            s.sliderBorderColor = RGBColor(255, 255, 255);
-            s.hasSliderTrackOverride = false;
-            s.cursorColor = RGBColor(255, 220, 80);
-            s.cursorTrailColor = RGBColor(255, 180, 90);
-            s.darkCircleCenter = false;
-            s.ringThickness = 2.0f;
-            skins.push_back(s);
-        }
+        // Preset 1: Circl Classic
+        skins.push_back(makeClassicPreset());
 
         // Preset 2: WhiteCat Minimal (Centro oscuro competitivo, muy legible en streams)
         {
@@ -449,6 +469,7 @@ private:
         while ((entry = readdir(dir)) != nullptr) {
             std::string name = entry->d_name;
             if (name == "." || name == "..") continue;
+            if (entry->d_type == DT_REG) continue;
             std::string fullPath = rootFolder + name;
             DIR* sub = opendir(fullPath.c_str());
             if (sub) {

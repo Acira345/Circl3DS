@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <memory>
+#include <new>
 #include <sstream>
 #include <cstdint>
 #include <cstdio>
@@ -254,7 +256,7 @@ public:
     }
 
     bool addSingleBeatmap(const std::string& osuPath, bool isRomfs = false, const ScoreManager* scoreMgr = nullptr) {
-        addOsuFileToSets(osuPath, isRomfs);
+        if (!addOsuFileToSets(osuPath, isRomfs)) return false;
         for (auto& set : allSets) {
             std::sort(set.difficulties.begin(), set.difficulties.end(),
                 [](const BeatmapEntry& a, const BeatmapEntry& b) {
@@ -262,6 +264,40 @@ public:
                 }
             );
         }
+        applySortAndFilter(scoreMgr);
+        return true;
+    }
+
+    bool addBeatmapFolder(const std::string& folderPath, const ScoreManager* scoreMgr = nullptr) {
+        if (folderPath.empty()) return false;
+
+        std::string normRoot = folderPath;
+        while (normRoot.size() > 1 && normRoot.back() == '/' &&
+               normRoot.find(":/") != normRoot.size() - 2) {
+            normRoot.pop_back();
+        }
+        if (normRoot.back() != '/') {
+            normRoot.push_back('/');
+        }
+
+        bool isRomfs = (normRoot.rfind("romfs:/", 0) == 0);
+        int addedOrUpdated = 0;
+        scanDirectoryTree(normRoot, isRomfs, [&](const std::string& fullPath, bool romfsFlag) {
+            if (addOsuFileToSets(fullPath, romfsFlag, nullptr)) {
+                addedOrUpdated++;
+            }
+        });
+
+        if (addedOrUpdated == 0) return false;
+
+        for (auto& set : allSets) {
+            std::sort(set.difficulties.begin(), set.difficulties.end(),
+                [](const BeatmapEntry& a, const BeatmapEntry& b) {
+                    return a.starRating < b.starRating;
+                }
+            );
+        }
+
         applySortAndFilter(scoreMgr);
         return true;
     }
@@ -402,34 +438,14 @@ public:
         sets = std::move(sortedSets);
     }
 
-private:
-    static bool hasOsuExtension(const std::string& name) {
-        if (name.size() < 5) return false;
-        std::string ext = Beatmap::toLower(name.substr(name.size() - 4));
-        return ext == ".osu";
-    }
-
-    static void writeStr(FILE* f, const std::string& s) {
-        uint16_t len = static_cast<uint16_t>(std::min<size_t>(s.size(), 65535));
-        fwrite(&len, sizeof(uint16_t), 1, f);
-        if (len > 0) fwrite(s.data(), 1, len, f);
-    }
-
-    static bool readStr(FILE* f, std::string& s) {
-        uint16_t len = 0;
-        if (fread(&len, sizeof(uint16_t), 1, f) != 1) return false;
-        s.resize(len);
-        if (len > 0) {
-            if (fread(&s[0], 1, len, f) != len) return false;
-        }
-        return true;
-    }
-
     static void saveCache(const std::string& cachePath, const std::unordered_map<std::string, CachedBeatmap>& cacheMap) {
+        static constexpr size_t kCacheIoBufSize = 32768;
+        std::unique_ptr<char[]> iobuf(new (std::nothrow) char[kCacheIoBufSize]);
         FILE* f = fopen(cachePath.c_str(), "wb");
         if (!f) return;
-        char iobuf[32768];
-        setvbuf(f, iobuf, _IOFBF, sizeof(iobuf));
+        if (iobuf) {
+            setvbuf(f, iobuf.get(), _IOFBF, kCacheIoBufSize);
+        }
 
         uint32_t magic = 0x43534F21; // "!OSC"
         uint32_t ver = 2;
@@ -475,7 +491,7 @@ private:
             fwrite(&c.entry.firstObjectTime, sizeof(int), 1, f);
             fwrite(&c.entry.lastObjectTime, sizeof(int), 1, f);
 
-            uint16_t strainCount = static_cast<uint16_t>(c.entry.strainGraph.size());
+            uint16_t strainCount = static_cast<uint16_t>(std::min<size_t>(c.entry.strainGraph.size(), 1024));
             fwrite(&strainCount, sizeof(uint16_t), 1, f);
             if (strainCount > 0) {
                 fwrite(c.entry.strainGraph.data(), sizeof(float), strainCount, f);
@@ -486,10 +502,13 @@ private:
 
     static void loadCache(const std::string& cachePath, std::unordered_map<std::string, CachedBeatmap>& cacheMap) {
         cacheMap.clear();
+        static constexpr size_t kCacheIoBufSize = 32768;
+        std::unique_ptr<char[]> iobuf(new (std::nothrow) char[kCacheIoBufSize]);
         FILE* f = fopen(cachePath.c_str(), "rb");
         if (!f) return;
-        char iobuf[32768];
-        setvbuf(f, iobuf, _IOFBF, sizeof(iobuf));
+        if (iobuf) {
+            setvbuf(f, iobuf.get(), _IOFBF, kCacheIoBufSize);
+        }
 
         uint32_t magic = 0, ver = 0, count = 0;
         if (fread(&magic, sizeof(uint32_t), 1, f) != 1 || magic != 0x43534F21) {
@@ -500,7 +519,7 @@ private:
             fclose(f);
             return;
         }
-        if (fread(&count, sizeof(uint32_t), 1, f) != 1) {
+        if (fread(&count, sizeof(uint32_t), 1, f) != 1 || count > 50000) {
             fclose(f);
             return;
         }
@@ -545,7 +564,7 @@ private:
             if (fread(&c.entry.lastObjectTime, sizeof(int), 1, f) != 1) break;
 
             uint16_t strainCount = 0;
-            if (fread(&strainCount, sizeof(uint16_t), 1, f) != 1) break;
+            if (fread(&strainCount, sizeof(uint16_t), 1, f) != 1 || strainCount > 1024) break;
             c.entry.strainGraph.resize(strainCount);
             if (strainCount > 0) {
                 if (fread(c.entry.strainGraph.data(), sizeof(float), strainCount, f) != strainCount) break;
@@ -554,6 +573,29 @@ private:
             cacheMap[osuPath] = c;
         }
         fclose(f);
+    }
+
+private:
+    static bool hasOsuExtension(const std::string& name) {
+        if (name.size() < 5) return false;
+        std::string ext = Beatmap::toLower(name.substr(name.size() - 4));
+        return ext == ".osu";
+    }
+
+    static void writeStr(FILE* f, const std::string& s) {
+        uint16_t len = static_cast<uint16_t>(std::min<size_t>(s.size(), 4096));
+        fwrite(&len, sizeof(uint16_t), 1, f);
+        if (len > 0) fwrite(s.data(), 1, len, f);
+    }
+
+    static bool readStr(FILE* f, std::string& s) {
+        uint16_t len = 0;
+        if (fread(&len, sizeof(uint16_t), 1, f) != 1 || len > 4096) return false;
+        s.resize(len);
+        if (len > 0) {
+            if (fread(&s[0], 1, len, f) != len) return false;
+        }
+        return true;
     }
 
     void addCachedBeatmapToSets(const CachedBeatmap& c) {
@@ -626,8 +668,18 @@ private:
             if (set.folderPath == meta.folderPath && Beatmap::toLower(set.title) == keyTitle) {
                 foundSet = true;
                 bool diffFound = false;
-                for (const auto& d : set.difficulties) {
-                    if (d.osuPath == osuPath) { diffFound = true; break; }
+                for (auto& d : set.difficulties) {
+                    if (d.osuPath == osuPath) {
+                        d = entry;
+                        if (set.backgroundPath.empty() && !entry.backgroundPath.empty()) {
+                            set.backgroundPath = entry.backgroundPath;
+                        }
+                        if (!entry.videoPath.empty()) {
+                            set.hasVideo = true;
+                        }
+                        diffFound = true;
+                        break;
+                    }
                 }
                 if (!diffFound) {
                     if (set.backgroundPath.empty() && !entry.backgroundPath.empty()) {

@@ -127,7 +127,6 @@ public:
     }
 
 private:
-    static void drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z = 0.85f);
     void renderFruit(float x, float y, CatchFruitType type, bool isHyper, float z, const struct AppContext* pCtx = nullptr);
     void renderFruitMini(float x, float y, CatchFruitType type, float z);
     void renderCatcherChibi(float cx, float cy, int dir, bool dashing, float z);

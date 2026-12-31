@@ -2,14 +2,6 @@
 #include "AppContext.hpp"
 #include "backend/i18n/Localization.hpp"
 
-void ModeCatch::drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float w = 0.0f, h = 0.0f;
-    C2D_TextGetDimensions(&text, scale, scale, &w, &h);
-    C2D_DrawText(&text, C2D_WithColor, cx - (w * 0.5f), cy - (h * 0.5f), z, scale, scale, color);
-}
-
 // Renderizado en Pantalla Superior (400x240) con soporte Estereoscópico 3D
 void ModeCatch::renderTopScreen(C2D_TextBuf textBuf, int songTime, float speedRate, float eyeSign, float slider3DVal, bool inKiai, const AppContext* pCtx) {
     auto depthShift = [&](float px) { return eyeSign * slider3DVal * px; };
@@ -166,7 +158,7 @@ void ModeCatch::renderTopScreen(C2D_TextBuf textBuf, int songTime, float speedRa
 void ModeCatch::renderBottomDeck(C2D_TextBuf textBuf, float animTick, int songTime, const AppContext* pCtx) {
     // 1. Radar de frutas que se aproximan en la parte superior
     Ui::panel(8.0f, 10.0f, 304.0f, 85.0f, 0.15f, Ui::rgba(20, 16, 32, 230), Ui::rgba(75, 60, 110));
-    drawCenteredText(textBuf, 160.0f, 18.0f, 0.28f, Ui::rgba(180, 170, 215), LOC(STR_CATCH_RADAR_DECK), 0.25f);
+    drawCenteredTextFit(textBuf, 160.0f, 18.0f, 0.36f, Ui::rgba(180, 170, 215), LOC(STR_CATCH_RADAR_DECK), 292.0f, 0.25f);
 
     // Representación de frutas en el radar
     float radarX = 14.0f;
@@ -191,29 +183,29 @@ void ModeCatch::renderBottomDeck(C2D_TextBuf textBuf, float animTick, int songTi
     // 2. Barra táctil de posicionamiento directo (Stylus Touch Slider)
     float barY = 105.0f;
     Ui::panel(8.0f, barY, 304.0f, 36.0f, 0.20f, Ui::rgba(26, 22, 42, 230), Ui::rgba(95, 75, 140));
-    drawCenteredText(textBuf, 160.0f, barY + 9.0f, 0.30f, Ui::rgba(200, 190, 230), LOC(STR_CATCH_TOUCH_OR_DRAG), 0.32f);
+    drawCenteredTextFit(textBuf, 160.0f, barY + 9.0f, 0.36f, Ui::rgba(200, 190, 230), LOC(STR_CATCH_TOUCH_OR_DRAG), 292.0f, 0.32f);
 
     // Cursor del Catcher en la barra táctil
     float touchBarX = 14.0f + (catcherX / 512.0f) * 292.0f;
-    Ui::pill(touchBarX - 18.0f, barY + 18.0f, 36.0f, 12.0f, 0.38f, isDashing ? Ui::rgba(70, 190, 255) : Ui::rgba(255, 102, 171));
-    drawCenteredText(textBuf, touchBarX, barY + 24.0f, 0.26f, CLR_WHITE, "CATCH", 0.42f);
+    Ui::pill(touchBarX - 22.0f, barY + 17.0f, 44.0f, 14.0f, 0.38f, isDashing ? Ui::rgba(70, 190, 255) : Ui::rgba(255, 102, 171));
+    drawCenteredTextFit(textBuf, touchBarX, barY + 24.0f, 0.35f, CLR_WHITE, "CATCH", 40.0f, 0.42f);
 
     // 3. Botones táctiles inferiores: [ < IZQ ], [ DER > ] y [ DASH / ACELERAR ]
     // Botón Izquierda
     Ui::panel(10.0f, 150.0f, 80.0f, 38.0f, 0.25f, Ui::rgba(32, 26, 52, 230), Ui::rgba(95, 80, 140));
-    drawCenteredText(textBuf, 50.0f, 162.0f, 0.46f, CLR_WHITE, LOC(STR_CATCH_LEFT_ARROW), 0.35f);
-    drawCenteredText(textBuf, 50.0f, 178.0f, 0.22f, Ui::rgba(180, 170, 200), "D-PAD < / Y", 0.35f);
+    drawCenteredTextFit(textBuf, 50.0f, 161.0f, 0.46f, CLR_WHITE, LOC(STR_CATCH_LEFT_ARROW), 74.0f, 0.35f);
+    drawCenteredTextFit(textBuf, 50.0f, 178.0f, 0.34f, Ui::rgba(180, 170, 200), "D-PAD < / Y", 74.0f, 0.35f);
 
     // Botón Derecha
     Ui::panel(98.0f, 150.0f, 80.0f, 38.0f, 0.25f, Ui::rgba(32, 26, 52, 230), Ui::rgba(95, 80, 140));
-    drawCenteredText(textBuf, 138.0f, 162.0f, 0.46f, CLR_WHITE, LOC(STR_CATCH_RIGHT_ARROW), 0.35f);
-    drawCenteredText(textBuf, 138.0f, 178.0f, 0.22f, Ui::rgba(180, 170, 200), "D-PAD > / A", 0.35f);
+    drawCenteredTextFit(textBuf, 138.0f, 161.0f, 0.46f, CLR_WHITE, LOC(STR_CATCH_RIGHT_ARROW), 74.0f, 0.35f);
+    drawCenteredTextFit(textBuf, 138.0f, 178.0f, 0.34f, Ui::rgba(180, 170, 200), "D-PAD > / A", 74.0f, 0.35f);
 
     // Botón DASH
     u32 dashBg = isDashing ? Ui::rgba(50, 160, 240, 240) : Ui::rgba(35, 75, 130, 230);
     Ui::panel(186.0f, 150.0f, 124.0f, 38.0f, 0.25f, dashBg, CLR_WHITE);
-    drawCenteredText(textBuf, 248.0f, 162.0f, 0.44f, CLR_WHITE, "DASH >>", 0.35f);
-    drawCenteredText(textBuf, 248.0f, 178.0f, 0.22f, Ui::rgba(210, 235, 255), LOC(STR_CATCH_HOLD_DASH), 0.35f);
+    drawCenteredTextFit(textBuf, 248.0f, 161.0f, 0.44f, CLR_WHITE, "DASH >>", 116.0f, 0.35f);
+    drawCenteredTextFit(textBuf, 248.0f, 178.0f, 0.34f, Ui::rgba(210, 235, 255), LOC(STR_CATCH_HOLD_DASH), 116.0f, 0.35f);
 }
 
 // Renderizado detallado de cada fruta con sombras y brillos

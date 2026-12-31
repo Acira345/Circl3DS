@@ -335,22 +335,6 @@ void ModeTaiko::drawKomaTop(float cx, float cy, float scale, float rot, float z)
     C2D_DrawTriangle(cx - 2.5f, cy + r * 0.7f, Ui::rgba(180, 130, 70), cx + 2.5f, cy + r * 0.7f, Ui::rgba(180, 130, 70), cx, cy + r * 1.6f, Ui::rgba(180, 130, 70), z + 0.001f);
 }
 
-void ModeTaiko::drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float w = 0.0f, h = 0.0f;
-    C2D_TextGetDimensions(&text, scale, scale, &w, &h);
-    C2D_DrawText(&text, C2D_WithColor, cx - (w * 0.5f), cy - (h * 0.5f), z, scale, scale, color);
-}
-
-void ModeTaiko::drawRightAlignedText(C2D_TextBuf buf, float rx, float cy, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float w = 0.0f, h = 0.0f;
-    C2D_TextGetDimensions(&text, scale, scale, &w, &h);
-    C2D_DrawText(&text, C2D_WithColor, rx - w, cy - (h * 0.5f), z, scale, scale, color);
-}
-
 // Calificación flotante estilo cómic auténtico Taiko (GOOD! en dorado/bermellón, OK en celeste, MISS en violeta)
 void ModeTaiko::drawTaikoJudgementBadge(float cx, float cy, int judgement, float timer, C2D_TextBuf textBuf, float z) {
     if (timer <= 0.01f || judgement == 0) return;
@@ -607,7 +591,7 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
         std::snprintf(rollBuf, sizeof(rollBuf), "%d", drumrollActiveCounter);
         drawCenteredText(textBuf, fanX, fanY - 15.0f * fScale, 0.52f * fScale, Ui::rgba(20, 16, 26), rollBuf, 0.43f);
         drawCenteredText(textBuf, fanX, fanY - 16.0f * fScale, 0.52f * fScale, CLR_WHITE, rollBuf, 0.44f);
-        drawCenteredText(textBuf, fanX, fanY - 3.0f * fScale, 0.22f * fScale, Ui::rgba(255, 220, 80), "Drum Roll", 0.44f);
+        drawCenteredText(textBuf, fanX, fanY - 2.0f * fScale, 0.34f * fScale, Ui::rgba(255, 220, 80), "Drum Roll", 0.44f);
 
         // Mini Taiko sonriente al lado del abanico
         C2D_DrawCircleSolid(fanX + 28.0f * fScale, fanY - 8.0f, 0.42f, 7.5f, Ui::rgba(255, 205, 45));
@@ -618,14 +602,14 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
     // Título de la Canción en la esquina superior derecha
     const char* titleTxt = (songTitle && songTitle[0]) ? songTitle : "MEGALOVANIA";
     if (bgMode != 0) {
-        Ui::pill(275.0f, 2.0f, 122.0f, 15.0f, 0.12f, Ui::rgba(14, 10, 22, 175));
+        Ui::pill(270.0f, 2.0f, 127.0f, 16.0f, 0.12f, Ui::rgba(14, 10, 22, 175));
     }
-    drawRightAlignedText(textBuf, 392.0f, 9.0f, 0.40f, (bgMode == 0) ? Ui::rgba(30, 20, 35) : CLR_WHITE, titleTxt, 0.15f);
+    drawRightAlignedTextFit(textBuf, 392.0f, 3.0f, 0.40f, (bgMode == 0) ? Ui::rgba(30, 20, 35) : CLR_WHITE, titleTxt, 118.0f, 0.15f);
 
     // Badge de Género / Dificultad (Píldora índigo / púrpura)
     const char* diffTxt = (diffName && diffName[0]) ? diffName : "Hard";
-    Ui::pill(328.0f, 18.0f, 64.0f, 13.0f, 0.14f, Ui::rgba(145, 90, 195));
-    drawCenteredText(textBuf, 360.0f, 24.5f, 0.24f, CLR_WHITE, diffTxt, 0.16f);
+    Ui::pill(322.0f, 19.0f, 70.0f, 14.0f, 0.14f, Ui::rgba(145, 90, 195));
+    drawCenteredTextFit(textBuf, 357.0f, 26.0f, 0.34f, CLR_WHITE, diffTxt, 62.0f, 0.16f);
 
     // =====================================================================
     // 2. BARRA DE ALMA / TAMASHII (CLEAR GAUGE OFICIAL ESTILO TAIKO 3DS)
@@ -668,8 +652,8 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
     // Banderín indicador "CLEAR" (クリア)
     float clearMarkerX = gaugeX + CLEAR_BLOCK * (blockW + 2.0f);
     C2D_DrawLine(clearMarkerX, gaugeY - 2.5f, Ui::rgba(255, 220, 60), clearMarkerX, gaugeY + gaugeH + 2.5f, Ui::rgba(255, 220, 60), 1.8f, 0.21f);
-    Ui::pill(clearMarkerX - 14.0f, gaugeY - 10.0f, 28.0f, 9.0f, 0.22f, Ui::rgba(255, 200, 45, 255));
-    drawCenteredText(textBuf, clearMarkerX, gaugeY - 5.5f, 0.20f, Ui::rgba(25, 16, 10), "CLEAR", 0.23f);
+    Ui::pill(clearMarkerX - 19.0f, gaugeY - 12.0f, 38.0f, 12.0f, 0.22f, Ui::rgba(255, 200, 45, 255));
+    drawCenteredTextFit(textBuf, clearMarkerX, gaugeY - 6.0f, 0.32f, Ui::rgba(25, 16, 10), "CLEAR", 34.0f, 0.23f);
 
     // Icono de Alma (Tamashii / 魂) al final derecho
     float flameX = gaugeX + gaugeW + 10.0f;
@@ -680,7 +664,7 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
     if (isFullSoul) {
         drawSunburst(flameX, flameY, 7.0f, 13.0f + 2.5f * bpmPulse, 10, Ui::rgba(255, 220, 60), 0.215f, songTime * 0.005f);
     }
-    drawCenteredText(textBuf, flameX, flameY, 0.28f, CLR_WHITE, "魂", 0.24f);
+    drawCenteredText(textBuf, flameX, flameY, 0.34f, CLR_WHITE, "魂", 0.24f);
 
     // =====================================================================
     // 3. PISTA HORIZONTAL DE TAIKO (Y: 60..118, Centro Y: 89.0f)
@@ -766,7 +750,7 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
                 subTxt = "DEN";
                 subClr = Ui::rgba(255, 210, 60);
             }
-            drawCenteredText(textBuf, nx, subY + 6.5f, 0.23f, subClr, subTxt, 0.18f);
+            drawCenteredText(textBuf, nx, subY + 6.5f, 0.34f, subClr, subTxt, 0.18f);
         }
 
         if (n.type == TAIKO_DRUMROLL) {
@@ -977,12 +961,12 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
     Ui::gradH(hudLeftW - 14.0f, trackTopY, 14.0f, trackH, 0.345f, Ui::rgba(38, 10, 16, 255), Ui::rgba(38, 10, 16, 0));
 
     // Tag del Jugador "DON-chan"
-    drawCenteredText(textBuf, 38.0f, trackTopY + 9.0f, 0.28f, CLR_WHITE, "DON-chan", 0.36f);
+    drawCenteredTextFit(textBuf, 38.0f, trackTopY + 9.0f, 0.34f, CLR_WHITE, "DON-chan", 62.0f, 0.36f);
 
     // Icono de Pino / Linterna y Dificultad
     C2D_DrawCircleSolid(14.0f, trackTopY + 22.0f, 0.36f, 5.0f, Ui::rgba(35, 110, 50));
     C2D_DrawCircleSolid(14.0f, trackTopY + 20.0f, 0.362f, 4.0f, Ui::rgba(45, 140, 65));
-    drawCenteredText(textBuf, 40.0f, trackTopY + 21.0f, 0.26f, Ui::rgba(255, 220, 80), diffTxt, 0.36f);
+    drawCenteredTextFit(textBuf, 42.0f, trackTopY + 21.0f, 0.34f, Ui::rgba(255, 220, 80), diffTxt, 52.0f, 0.36f);
 
     // Marcador de Puntaje grande en números nítidos
     char scBuf[32];
@@ -1002,8 +986,8 @@ void ModeTaiko::renderTopScreen(C2D_TextBuf textBuf, int songTime, float scrollR
 
     char cbBuf[16];
     std::snprintf(cbBuf, sizeof(cbBuf), "%d", combo);
-    drawCenteredText(textBuf, comboDrumX, comboDrumY - 3.5f * cScale, 0.46f * cScale, Ui::rgba(20, 16, 26), cbBuf, 0.375f);
-    drawCenteredText(textBuf, comboDrumX, comboDrumY + 8.0f * cScale, 0.20f * cScale, Ui::rgba(225, 80, 45), "Combo", 0.375f);
+    drawCenteredText(textBuf, comboDrumX, comboDrumY - 4.0f * cScale, 0.46f * cScale, Ui::rgba(20, 16, 26), cbBuf, 0.375f);
+    drawCenteredTextFit(textBuf, comboDrumX, comboDrumY + 8.0f * cScale, 0.32f * cScale, Ui::rgba(225, 80, 45), "Combo", 28.0f, 0.375f);
 
     // =====================================================================
     // 8. ESCENARIO INFERIOR: FIESTA TRADICIONAL JAPONESA Y BAILARINES (Y: 130..240)
@@ -1241,17 +1225,17 @@ void ModeTaiko::renderBottomDrum(C2D_TextBuf textBuf, float animTick, const Game
         std::string kKatL = GameSettings::formatKeyMask(pSettings->keyTaikoKatsuLeft);
         std::string kKatR = GameSettings::formatKeyMask(pSettings->keyTaikoKatsuRight);
 
-        Ui::pill(cx - 52.0f, cy + 10.0f, 34.0f, 15.0f, 0.25f, Ui::rgba(215, 60, 45, static_cast<u8>(220 * guideAlpha)));
-        Ui::pill(cx + 18.0f, cy + 10.0f, 34.0f, 15.0f, 0.25f, Ui::rgba(215, 60, 45, static_cast<u8>(220 * guideAlpha)));
-        Ui::pill(cx - 100.0f, cy + 6.0f, 34.0f, 15.0f, 0.25f, Ui::rgba(40, 140, 160, static_cast<u8>(220 * guideAlpha)));
-        Ui::pill(cx + 66.0f, cy + 6.0f, 34.0f, 15.0f, 0.25f, Ui::rgba(40, 140, 160, static_cast<u8>(220 * guideAlpha)));
+        Ui::pill(cx - 56.0f, cy + 9.0f, 40.0f, 17.0f, 0.25f, Ui::rgba(215, 60, 45, static_cast<u8>(220 * guideAlpha)));
+        Ui::pill(cx + 16.0f, cy + 9.0f, 40.0f, 17.0f, 0.25f, Ui::rgba(215, 60, 45, static_cast<u8>(220 * guideAlpha)));
+        Ui::pill(cx - 104.0f, cy + 5.0f, 40.0f, 17.0f, 0.25f, Ui::rgba(40, 140, 160, static_cast<u8>(220 * guideAlpha)));
+        Ui::pill(cx + 64.0f, cy + 5.0f, 40.0f, 17.0f, 0.25f, Ui::rgba(40, 140, 160, static_cast<u8>(220 * guideAlpha)));
 
-        drawCenteredText(textBuf, cx - 35.0f, cy + 17.5f, 0.28f, keyTextClr, kDonL.c_str(), 0.26f);
-        drawCenteredText(textBuf, cx + 35.0f, cy + 17.5f, 0.28f, keyTextClr, kDonR.c_str(), 0.26f);
-        drawCenteredText(textBuf, cx - 83.0f, cy + 13.5f, 0.26f, keyTextClr, kKatL.c_str(), 0.26f);
-        drawCenteredText(textBuf, cx + 83.0f, cy + 13.5f, 0.26f, keyTextClr, kKatR.c_str(), 0.26f);
+        drawCenteredTextFit(textBuf, cx - 36.0f, cy + 17.5f, 0.35f, keyTextClr, kDonL.c_str(), 36.0f, 0.26f);
+        drawCenteredTextFit(textBuf, cx + 36.0f, cy + 17.5f, 0.35f, keyTextClr, kDonR.c_str(), 36.0f, 0.26f);
+        drawCenteredTextFit(textBuf, cx - 84.0f, cy + 13.5f, 0.35f, keyTextClr, kKatL.c_str(), 36.0f, 0.26f);
+        drawCenteredTextFit(textBuf, cx + 84.0f, cy + 13.5f, 0.35f, keyTextClr, kKatR.c_str(), 36.0f, 0.26f);
 
         Ui::panel(16.0f, 8.0f, 288.0f, 22.0f, 0.85f, Ui::rgba(14, 28, 36, static_cast<u8>(235 * guideAlpha)), Ui::rgba(255, 100, 140, a));
-        drawCenteredText(textBuf, 160.0f, 19.0f, 0.32f, Ui::rgba(255, 235, 245, a), LOC(STR_TAIKO_CONTROLS_HINT), 0.88f);
+        drawCenteredTextFit(textBuf, 160.0f, 19.0f, 0.36f, Ui::rgba(255, 235, 245, a), LOC(STR_TAIKO_CONTROLS_HINT), 278.0f, 0.88f);
     }
 }

@@ -3,28 +3,59 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
-#include <vector>
+#include <memory>
+#include <new>
+#include <algorithm>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-// Descompresor ligero y autónomo de archivos .osz (formato ZIP: STORED y DEFLATE RFC 1951)
-// Diseñado específicamente para Nintendo 3DS sin dependencias externas.
+// Descompresor ligero y autónomo de archivos .osz/.osk (formato ZIP: STORED y DEFLATE RFC 1951)
+// Diseñado específicamente para Nintendo 3DS sin dependencias externas y con streaming de baja RAM (~75 KB).
 namespace OszExtractor {
 
 struct BitStream {
     const uint8_t* data;
     size_t size;
     size_t bytePos;
+    FILE* file;
+    uint32_t fileRemaining;
+    uint8_t* ioBuf;
+    size_t ioBufCap;
     uint32_t bitBuf;
     int bitCount;
+    size_t overreadBytes;
 
     BitStream(const uint8_t* d, size_t s)
-        : data(d), size(s), bytePos(0), bitBuf(0), bitCount(0) {}
+        : data(d), size(s), bytePos(0), file(nullptr), fileRemaining(0),
+          ioBuf(nullptr), ioBufCap(0), bitBuf(0), bitCount(0), overreadBytes(0) {}
+
+    BitStream(FILE* f, uint32_t compSize, uint8_t* buf, size_t bufCap)
+        : data(buf), size(0), bytePos(0), file(f), fileRemaining(compSize),
+          ioBuf(buf), ioBufCap(bufCap), bitBuf(0), bitCount(0), overreadBytes(0) {}
+
+    inline uint8_t nextInputByte() {
+        if (bytePos < size) {
+            return data[bytePos++];
+        }
+        if (file && fileRemaining > 0 && ioBuf && ioBufCap > 0) {
+            size_t toRead = std::min<size_t>(ioBufCap, fileRemaining);
+            size_t n = std::fread(ioBuf, 1, toRead, file);
+            if (n > 0) {
+                fileRemaining -= static_cast<uint32_t>(n);
+                size = n;
+                bytePos = 1;
+                return ioBuf[0];
+            }
+            fileRemaining = 0;
+        }
+        overreadBytes++;
+        return 0;
+    }
 
     inline void fillBits(int n) {
         while (bitCount < n) {
-            uint8_t nextByte = (bytePos < size) ? data[bytePos++] : 0;
+            uint8_t nextByte = nextInputByte();
             bitBuf |= (static_cast<uint32_t>(nextByte) << bitCount);
             bitCount += 8;
         }
@@ -100,8 +131,7 @@ struct HuffmanTable {
     }
 };
 
-// Descomprime un bloque DEFLATE en un archivo de salida usando una ventana deslizante de 32 KB
-inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFile) {
+inline bool inflateBitStreamToFile(BitStream& bs, FILE* outFile, uint64_t maxOutputBytes = 64ULL * 1024ULL * 1024ULL) {
     static const uint16_t lenBase[29] = {
         3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
         35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
@@ -123,29 +153,35 @@ inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFil
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
     };
 
-    std::vector<uint8_t> window(32768, 0);
+    std::unique_ptr<uint8_t[]> window(new (std::nothrow) uint8_t[32768]);
+    if (!window) return false;
+    std::memset(window.get(), 0, 32768);
     size_t winPos = 0;
+    uint64_t totalWritten = 0;
 
-    BitStream bs(compData, compSize);
     HuffmanTable litLenTable, distTable, codeLenTable;
 
     bool finalBlock = false;
     while (!finalBlock) {
         finalBlock = (bs.readBits(1) != 0);
         uint32_t btype = bs.readBits(2);
+        if (bs.overreadBytes > 8) return false;
 
         if (btype == 0) {
-            // Bloque sin comprimir
             bs.alignToByte();
             uint16_t len = static_cast<uint16_t>(bs.readBits(16));
             uint16_t nlen = static_cast<uint16_t>(bs.readBits(16));
+            if (bs.overreadBytes > 8) return false;
             if ((len ^ ~nlen) & 0xFFFF) return false;
+            if (totalWritten + len > maxOutputBytes) return false;
 
             for (uint16_t i = 0; i < len; ++i) {
                 uint8_t b = static_cast<uint8_t>(bs.readBits(8));
+                if (bs.overreadBytes > 8) return false;
                 window[winPos++] = b;
+                totalWritten++;
                 if (winPos == 32768) {
-                    if (std::fwrite(window.data(), 1, 32768, outFile) != 32768) return false;
+                    if (std::fwrite(window.get(), 1, 32768, outFile) != 32768) return false;
                     winPos = 0;
                 }
             }
@@ -164,17 +200,20 @@ inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFil
                 int hlit = static_cast<int>(bs.readBits(5)) + 257;
                 int hdist = static_cast<int>(bs.readBits(5)) + 1;
                 int hclen = static_cast<int>(bs.readBits(4)) + 4;
+                if (hlit > 286 || hdist > 30) return false;
 
                 uint8_t clLengths[19] = {0};
                 for (int i = 0; i < hclen; ++i) {
                     clLengths[clOrder[i]] = static_cast<uint8_t>(bs.readBits(3));
                 }
+                if (bs.overreadBytes > 8) return false;
                 if (!codeLenTable.build(clLengths, 19)) return false;
 
                 uint8_t lengths[320] = {0};
                 int idx = 0;
                 while (idx < hlit + hdist) {
                     int sym = codeLenTable.decode(bs);
+                    if (bs.overreadBytes > 8) return false;
                     if (sym < 0) return false;
                     if (sym < 16) {
                         lengths[idx++] = static_cast<uint8_t>(sym);
@@ -197,11 +236,14 @@ inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFil
 
             while (true) {
                 int sym = litLenTable.decode(bs);
+                if (bs.overreadBytes > 8) return false;
                 if (sym < 0) return false;
                 if (sym < 256) {
+                    totalWritten++;
+                    if (totalWritten > maxOutputBytes) return false;
                     window[winPos++] = static_cast<uint8_t>(sym);
                     if (winPos == 32768) {
-                        if (std::fwrite(window.data(), 1, 32768, outFile) != 32768) return false;
+                        if (std::fwrite(window.get(), 1, 32768, outFile) != 32768) return false;
                         winPos = 0;
                     }
                 } else if (sym == 256) {
@@ -212,14 +254,18 @@ inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFil
                     int length = lenBase[lenIdx] + static_cast<int>(bs.readBits(lenExtra[lenIdx]));
 
                     int distSym = distTable.decode(bs);
+                    if (bs.overreadBytes > 8) return false;
                     if (distSym < 0 || distSym >= 30) return false;
                     int distance = distBase[distSym] + static_cast<int>(bs.readBits(distExtra[distSym]));
+                    if (distance <= 0 || distance > 32768) return false;
+                    if (totalWritten + static_cast<uint64_t>(length) > maxOutputBytes) return false;
 
                     for (int i = 0; i < length; ++i) {
                         uint8_t b = window[(winPos - distance) & 32767];
                         window[winPos++] = b;
+                        totalWritten++;
                         if (winPos == 32768) {
-                            if (std::fwrite(window.data(), 1, 32768, outFile) != 32768) return false;
+                            if (std::fwrite(window.get(), 1, 32768, outFile) != 32768) return false;
                             winPos = 0;
                         }
                     }
@@ -231,9 +277,23 @@ inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFil
     }
 
     if (winPos > 0) {
-        if (std::fwrite(window.data(), 1, winPos, outFile) != winPos) return false;
+        if (std::fwrite(window.get(), 1, winPos, outFile) != winPos) return false;
     }
     return true;
+}
+
+// Compatibilidad con llamadas en memoria
+inline bool inflateToFile(const uint8_t* compData, size_t compSize, FILE* outFile) {
+    BitStream bs(compData, compSize);
+    return inflateBitStreamToFile(bs, outFile);
+}
+
+// Descompresión streaming directa desde FILE* (evita cargar 20 MB en RAM en Old 3DS)
+inline bool inflateStreamToFile(FILE* inFile, uint32_t compSize, FILE* outFile,
+                                uint8_t* ioBuf, size_t ioBufCap,
+                                uint64_t maxOutputBytes = 64ULL * 1024ULL * 1024ULL) {
+    BitStream bs(inFile, compSize, ioBuf, ioBufCap);
+    return inflateBitStreamToFile(bs, outFile, maxOutputBytes);
 }
 
 inline uint16_t readLE16(const uint8_t* p) {
@@ -261,6 +321,24 @@ inline void ensureDirectoryRecursive(const std::string& path) {
     mkdir(path.c_str(), 0777);
 }
 
+inline bool isUnsafeEntryPath(const std::string& entryName) {
+    if (entryName.empty()) return true;
+    if (entryName[0] == '/' || entryName[0] == '\\') return true;
+    if (entryName.find('\0') != std::string::npos) return true;
+    // Reject any ".." path segment
+    size_t start = 0;
+    while (start <= entryName.size()) {
+        size_t end = entryName.find_first_of("/\\", start);
+        std::string seg = (end == std::string::npos)
+            ? entryName.substr(start)
+            : entryName.substr(start, end - start);
+        if (seg == "..") return true;
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return false;
+}
+
 inline bool shouldExtractFile(const std::string& filename) {
     // Extraer archivos de mapas (.osu), configuración de skins (.ini), audio (.mp3, .wav, .ogg),
     // video optimizado (.3dsv, .mjpg) e imágenes de fondo/skins (.jpg, .jpeg, .png, incluyendo soporte HD @2x)
@@ -282,46 +360,71 @@ inline bool extractOszFile(const std::string& oszPath, const std::string& destFo
     FILE* f = std::fopen(oszPath.c_str(), "rb");
     if (!f) return false;
 
-    std::fseek(f, 0, SEEK_END);
+    if (std::fseek(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return false;
+    }
     long fileSize = std::ftell(f);
     if (fileSize < 22) {
         std::fclose(f);
         return false;
     }
 
-    // Buscar el End of Central Directory (EOCD) al final del archivo
-    long searchSize = (fileSize < 65557) ? fileSize : 65557;
-    std::vector<uint8_t> tail(searchSize);
-    std::fseek(f, fileSize - searchSize, SEEK_SET);
-    if (std::fread(tail.data(), 1, searchSize, f) != static_cast<size_t>(searchSize)) {
-        std::fclose(f);
-        return false;
-    }
+    uint16_t numEntries = 0;
+    uint32_t cdSize = 0;
+    uint32_t cdOffset = 0;
 
-    long eocdOffset = -1;
-    for (long i = searchSize - 22; i >= 0; --i) {
-        if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
-            eocdOffset = i;
-            break;
+    // Buscar el End of Central Directory (EOCD) y liberar `tail` antes de asignar `cdBuf`
+    {
+        long searchSize = (fileSize < 65557) ? fileSize : 65557;
+        std::unique_ptr<uint8_t[]> tail(new (std::nothrow) uint8_t[static_cast<size_t>(searchSize)]);
+        if (!tail) {
+            std::fclose(f);
+            return false;
         }
+        std::fseek(f, fileSize - searchSize, SEEK_SET);
+        if (std::fread(tail.get(), 1, static_cast<size_t>(searchSize), f) != static_cast<size_t>(searchSize)) {
+            std::fclose(f);
+            return false;
+        }
+
+        long eocdOffset = -1;
+        for (long i = searchSize - 22; i >= 0; --i) {
+            if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+                eocdOffset = i;
+                break;
+            }
+        }
+        if (eocdOffset < 0) {
+            std::fclose(f);
+            return false;
+        }
+
+        numEntries = readLE16(&tail[eocdOffset + 10]);
+        cdSize     = readLE32(&tail[eocdOffset + 12]);
+        cdOffset   = readLE32(&tail[eocdOffset + 16]);
     }
-    if (eocdOffset < 0) {
+
+    uint64_t uFileSize = static_cast<uint64_t>(fileSize);
+    if (cdSize == 0 || cdSize > (2u * 1024u * 1024u) ||
+        static_cast<uint64_t>(cdOffset) + static_cast<uint64_t>(cdSize) > uFileSize) {
         std::fclose(f);
         return false;
     }
 
-    uint16_t numEntries = readLE16(&tail[eocdOffset + 10]);
-    uint32_t cdSize     = readLE32(&tail[eocdOffset + 12]);
-    uint32_t cdOffset   = readLE32(&tail[eocdOffset + 16]);
-
-    if (cdOffset + cdSize > static_cast<uint32_t>(fileSize)) {
+    std::unique_ptr<uint8_t[]> cdBuf(new (std::nothrow) uint8_t[cdSize]);
+    if (!cdBuf) {
+        std::fclose(f);
+        return false;
+    }
+    std::fseek(f, static_cast<long>(cdOffset), SEEK_SET);
+    if (std::fread(cdBuf.get(), 1, cdSize, f) != cdSize) {
         std::fclose(f);
         return false;
     }
 
-    std::vector<uint8_t> cdBuf(cdSize);
-    std::fseek(f, cdOffset, SEEK_SET);
-    if (std::fread(cdBuf.data(), 1, cdSize, f) != cdSize) {
+    std::unique_ptr<uint8_t[]> ioBuf(new (std::nothrow) uint8_t[32768]);
+    if (!ioBuf) {
         std::fclose(f);
         return false;
     }
@@ -330,11 +433,14 @@ inline bool extractOszFile(const std::string& oszPath, const std::string& destFo
 
     size_t pos = 0;
     int extractedCount = 0;
+    static constexpr uint64_t kMaxEntryBytes = 64ULL * 1024ULL * 1024ULL;
+
     for (uint16_t entry = 0; entry < numEntries && pos + 46 <= cdSize; ++entry) {
         if (readLE32(&cdBuf[pos]) != 0x02014B50) break;
 
         uint16_t method     = readLE16(&cdBuf[pos + 10]);
         uint32_t compSize   = readLE32(&cdBuf[pos + 20]);
+        uint32_t uncompSize = readLE32(&cdBuf[pos + 24]);
         uint16_t nameLen    = readLE16(&cdBuf[pos + 28]);
         uint16_t extraLen   = readLE16(&cdBuf[pos + 30]);
         uint16_t commentLen = readLE16(&cdBuf[pos + 32]);
@@ -344,8 +450,9 @@ inline bool extractOszFile(const std::string& oszPath, const std::string& destFo
         std::string entryName(reinterpret_cast<const char*>(&cdBuf[pos + 46]), nameLen);
         pos += 46 + nameLen + extraLen + commentLen;
 
-        // Aplanar subcarpetas o limpiar caracteres inválidos en FAT32
+        if (isUnsafeEntryPath(entryName)) continue;
         if (entryName.find("__MACOSX") != std::string::npos) continue;
+
         size_t slash = entryName.find_last_of("/\\");
         std::string baseName = (slash != std::string::npos) ? entryName.substr(slash + 1) : entryName;
         if (baseName.empty() || baseName[0] == '.' || !shouldExtractFile(baseName)) continue;
@@ -367,18 +474,20 @@ inline bool extractOszFile(const std::string& oszPath, const std::string& destFo
             baseName = stemPart + extPart;
         }
 
-        // Leer cabecera local (LFH)
+        if (method != 0 && method != 8) continue;
+        if (static_cast<uint64_t>(compSize) > kMaxEntryBytes || static_cast<uint64_t>(uncompSize) > kMaxEntryBytes) continue;
+        if (method == 8 && compSize == 0) continue;
+
+        // Leer cabecera local (LFH) con validación de límites de archivo
+        if (static_cast<uint64_t>(lfhOffset) + 30ULL > uFileSize) continue;
         uint8_t lfh[30];
-        std::fseek(f, lfhOffset, SEEK_SET);
+        std::fseek(f, static_cast<long>(lfhOffset), SEEK_SET);
         if (std::fread(lfh, 1, 30, f) != 30 || readLE32(lfh) != 0x04034B50) continue;
 
         uint16_t lfhNameLen  = readLE16(&lfh[26]);
         uint16_t lfhExtraLen = readLE16(&lfh[28]);
-        uint32_t dataOffset  = lfhOffset + 30 + lfhNameLen + lfhExtraLen;
-
-        // Para DEFLATE (que carga en RAM), limitar a 20 MB; para STORED (streaming de 32 KB), permitir hasta 64 MB
-        uint32_t maxAllowedSize = (method == 0) ? (64 * 1024 * 1024) : (20 * 1024 * 1024);
-        if (compSize > maxAllowedSize) continue;
+        uint64_t dataOffset  = static_cast<uint64_t>(lfhOffset) + 30ULL + lfhNameLen + lfhExtraLen;
+        if (dataOffset + static_cast<uint64_t>(compSize) > uFileSize) continue;
 
         std::string outPath = destFolder;
         if (!outPath.empty() && outPath.back() != '/') outPath += '/';
@@ -387,32 +496,30 @@ inline bool extractOszFile(const std::string& oszPath, const std::string& destFo
         FILE* out = std::fopen(outPath.c_str(), "wb");
         if (!out) continue;
 
-        std::fseek(f, dataOffset, SEEK_SET);
+        bool entryOk = false;
+        std::fseek(f, static_cast<long>(dataOffset), SEEK_SET);
         if (method == 0) {
-            // STORED (sin compresión)
-            std::vector<uint8_t> copyBuf(32768);
             uint32_t remaining = compSize;
-            bool ok = true;
+            entryOk = true;
             while (remaining > 0) {
-                uint32_t chunk = (remaining > 32768) ? 32768 : remaining;
-                if (std::fread(copyBuf.data(), 1, chunk, f) != chunk ||
-                    std::fwrite(copyBuf.data(), 1, chunk, out) != chunk) {
-                    ok = false;
+                uint32_t chunk = (remaining > 32768u) ? 32768u : remaining;
+                if (std::fread(ioBuf.get(), 1, chunk, f) != chunk ||
+                    std::fwrite(ioBuf.get(), 1, chunk, out) != chunk) {
+                    entryOk = false;
                     break;
                 }
                 remaining -= chunk;
             }
-            if (ok) extractedCount++;
-        } else if (method == 8) {
-            // DEFLATE
-            std::vector<uint8_t> compBuf(compSize);
-            if (std::fread(compBuf.data(), 1, compSize, f) == compSize) {
-                if (inflateToFile(compBuf.data(), compSize, out)) {
-                    extractedCount++;
-                }
-            }
+        } else {
+            entryOk = inflateStreamToFile(f, compSize, out, ioBuf.get(), 32768, kMaxEntryBytes);
         }
+
         std::fclose(out);
+        if (entryOk) {
+            extractedCount++;
+        } else {
+            std::remove(outPath.c_str());
+        }
     }
 
     std::fclose(f);
@@ -459,7 +566,6 @@ inline int extractAllPendingArchives(const std::string& searchFolder, const std:
                     std::remove(fullArchPath.c_str());
                     extractedSets++;
                 } else {
-                    // Eliminar archivo corrupto o incompleto para que no bloquee futuras descargas
                     std::remove(fullArchPath.c_str());
                 }
             }
