@@ -93,9 +93,12 @@ public:
 
     LoadedTexture avatarTex;
     std::string avatarPath = "";
+    bool avatarScanAttempted = false;
 
     void init(const std::string& fallbackUsername);
-    void loadAvatar();
+    void refreshMiiFromFrd();
+    void loadAvatar(bool allowDcimScan = false);
+    void ensureAvatarLoaded();
     bool selectMiiWithApplet();
     void refreshStats(const ScoreManager& scoreMgr, const SongManager& songMgr);
 
@@ -109,7 +112,7 @@ public:
     void clearRivals();
 
     // Exportación de Imagen (BMP / DCIM)
-    bool exportCardImage(const std::string& customPath = "");
+    bool exportCardImage(const std::string& customPath = "", bool flipped = false);
 
     // Código QR resumen de perfil
     std::string generateQrString() const;

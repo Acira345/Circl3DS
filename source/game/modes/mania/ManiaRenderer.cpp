@@ -2,14 +2,6 @@
 #include "AppContext.hpp"
 #include "backend/i18n/Localization.hpp"
 
-void ModeMania::drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z) {
-    C2D_Text text;
-    drawCachedTextParse(&text, buf, str);
-    float w = 0.0f, h = 0.0f;
-    C2D_TextGetDimensions(&text, scale, scale, &w, &h);
-    C2D_DrawText(&text, C2D_WithColor, cx - (w * 0.5f), cy - (h * 0.5f), z, scale, scale, color);
-}
-
 void ModeMania::drawRectOutline(float x, float y, float w, float h, float thickness, u32 color, float z) {
     C2D_DrawLine(x, y, color, x + w, y, color, thickness, z);
     C2D_DrawLine(x + w, y, color, x + w, y + h, color, thickness, z);
@@ -304,18 +296,18 @@ void ModeMania::renderBottomLanes(C2D_TextBuf textBuf, float animTick, const App
         Ui::pill(lx + 15.0f, badgeY, LANE_W - 30.0f, 26.0f, 0.25f, pillClr);
         drawCenteredText(textBuf, lx + (LANE_W * 0.5f), badgeY + 13.0f, 0.48f, colPressed[i] ? CLR_WHITE : colClr, keyHint, 0.35f);
 
-        drawCenteredText(textBuf, lx + (LANE_W * 0.5f), badgeY + 34.0f, 0.26f, Ui::rgba(180, 170, 210), keySec, 0.35f);
+        drawCenteredTextFit(textBuf, lx + (LANE_W * 0.5f), badgeY + 35.0f, 0.35f, Ui::rgba(180, 170, 210), keySec, LANE_W - 6.0f, 0.35f);
     }
 
     // Barra de ajuste rápido de velocidad táctil en la parte superior
     Ui::pill(10.0f, 6.0f, 75.0f, 22.0f, 0.28f, Ui::rgba(32, 24, 48, 230));
-    drawCenteredText(textBuf, 47.5f, 17.0f, 0.33f, Ui::rgba(255, 120, 150), LOC(STR_MANIA_MINUS_SPEED), 0.32f);
+    drawCenteredTextFit(textBuf, 47.5f, 17.0f, 0.36f, Ui::rgba(255, 120, 150), LOC(STR_MANIA_MINUS_SPEED), 68.0f, 0.32f);
 
     char curSpd[32];
     std::snprintf(curSpd, sizeof(curSpd), LOC(STR_MANIA_SPEED_FMT), userScrollSpeed);
     Ui::pill(110.0f, 6.0f, 100.0f, 22.0f, 0.28f, Ui::rgba(24, 18, 38, 240));
-    drawCenteredText(textBuf, 160.0f, 17.0f, 0.34f, Ui::rgba(255, 215, 60), curSpd, 0.32f);
+    drawCenteredTextFit(textBuf, 160.0f, 17.0f, 0.36f, Ui::rgba(255, 215, 60), curSpd, 92.0f, 0.32f);
 
     Ui::pill(235.0f, 6.0f, 75.0f, 22.0f, 0.28f, Ui::rgba(32, 24, 48, 230));
-    drawCenteredText(textBuf, 272.5f, 17.0f, 0.33f, Ui::rgba(80, 220, 160), LOC(STR_MANIA_PLUS_SPEED), 0.32f);
+    drawCenteredTextFit(textBuf, 272.5f, 17.0f, 0.36f, Ui::rgba(80, 220, 160), LOC(STR_MANIA_PLUS_SPEED), 68.0f, 0.32f);
 }

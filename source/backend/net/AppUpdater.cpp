@@ -677,19 +677,19 @@ void AppUpdater::renderTopScreen(C2D_TextBuf textBuf, float slider3D, bool stere
             if (lineIdx == 2 && endPos < notes.size()) {
                 lineStr = truncateString(lineStr, maxCharsPerLine - 3) + "...";
             }
-            drawText(textBuf, logX + 8.0f, logY + 7.0f + lineIdx * 15.0f, 0.30f,
-                     Ui::rgba(220, 220, 240), lineStr.c_str(), 0.85f);
+            drawTextFit(textBuf, logX + 8.0f, logY + 6.0f + lineIdx * 16.0f, 0.36f,
+                        Ui::rgba(220, 220, 240), lineStr.c_str(), logW - 16.0f, 0.85f);
             pos = endPos;
             if (pos < notes.size() && notes[pos] == '\n') pos++;
         }
 
         // Indicador de formato (CIA o 3DSX)
         const char* fmtStr = m_isCia ? "[Modo CIA: Instalacion directa al Menu HOME]" : "[Modo 3DSX: Actualizacion en SD]";
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 148.0f, 0.28f, cyanAccent, fmtStr, 0.85f);
+        drawCenteredTextFit(textBuf, cardX + cardW * 0.5f, cardY + 152.0f, 0.35f, cyanAccent, fmtStr, cardW - 24.0f, 0.85f);
     }
     else if (m_state == UpdateState::DOWNLOADING || m_state == UpdateState::INSTALLING) {
         const char* titleStatus = (m_state == UpdateState::INSTALLING) ? "Instalando en sistema..." : "Descargando actualizacion...";
-        drawCenteredTextWithShadow(textBuf, cardX + cardW * 0.5f, cardY + 45.0f, 0.40f, cyanAccent, titleStatus, 0.85f);
+        drawCenteredTextWithShadowFit(textBuf, cardX + cardW * 0.5f, cardY + 45.0f, 0.40f, cyanAccent, titleStatus, cardW - 24.0f, 0.85f);
 
         // Barra de progreso animada
         float barX = cardX + 30.0f;
@@ -714,39 +714,39 @@ void AppUpdater::renderTopScreen(C2D_TextBuf textBuf, float slider3D, bool stere
         } else {
             std::snprintf(progBuf, sizeof(progBuf), "%.1f MB descargados - %.0f KB/s", recMb, m_speedKbps);
         }
-        drawCenteredTextWithShadow(textBuf, cardX + cardW * 0.5f, barY + 28.0f, 0.33f, Ui::rgba(255, 255, 255), progBuf, 0.85f);
+        drawCenteredTextWithShadowFit(textBuf, cardX + cardW * 0.5f, barY + 30.0f, 0.36f, Ui::rgba(255, 255, 255), progBuf, cardW - 24.0f, 0.85f);
 
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 150.0f, 0.30f,
-                         Ui::rgba(255, 205, 55), "No apagues la consola ni extraigas la SD", 0.85f);
+        drawCenteredTextFit(textBuf, cardX + cardW * 0.5f, cardY + 152.0f, 0.35f,
+                            Ui::rgba(255, 205, 55), "No apagues la consola ni extraigas la SD", cardW - 24.0f, 0.85f);
     }
     else if (m_state == UpdateState::COMPLETE) {
-        drawCenteredTextWithShadow(textBuf, cardX + cardW * 0.5f, cardY + 52.0f, 0.46f,
-                                   greenOk, "ACTUALIZACION COMPLETA", 0.85f);
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 88.0f, 0.35f,
-                         Ui::rgba(240, 240, 255), "Circl3DS ha sido actualizado correctamente.", 0.85f);
+        drawCenteredTextWithShadowFit(textBuf, cardX + cardW * 0.5f, cardY + 52.0f, 0.46f,
+                                      greenOk, "ACTUALIZACION COMPLETA", cardW - 24.0f, 0.85f);
+        drawCenteredTextFit(textBuf, cardX + cardW * 0.5f, cardY + 88.0f, 0.37f,
+                            Ui::rgba(240, 240, 255), "Circl3DS ha sido actualizado correctamente.", cardW - 24.0f, 0.85f);
         const char* restartHint = m_isCia
             ? "Pulsa [A] para reiniciar automaticamente"
             : "Pulsa [A] para salir al Menu Homebrew";
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 115.0f, 0.33f,
-                         cyanAccent, restartHint, 0.85f);
+        drawCenteredTextFit(textBuf, cardX + cardW * 0.5f, cardY + 116.0f, 0.36f,
+                            cyanAccent, restartHint, cardW - 24.0f, 0.85f);
     }
     else if (m_state == UpdateState::FAILED) {
-        drawCenteredTextWithShadow(textBuf, cardX + cardW * 0.5f, cardY + 48.0f, 0.42f,
-                                   Ui::rgba(255, 77, 109), "ERROR EN LA ACTUALIZACION", 0.85f);
+        drawCenteredTextWithShadowFit(textBuf, cardX + cardW * 0.5f, cardY + 48.0f, 0.42f,
+                                      Ui::rgba(255, 77, 109), "ERROR EN LA ACTUALIZACION", cardW - 24.0f, 0.85f);
         std::string errStr = statusMsg.empty() ? "Error desconocido de red" : statusMsg;
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 86.0f, 0.32f,
-                         Ui::rgba(220, 220, 220), truncateString(errStr, 42).c_str(), 0.85f);
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 140.0f, 0.30f,
+        drawCenteredTextFit(textBuf, cardX + cardW * 0.5f, cardY + 88.0f, 0.36f,
+                            Ui::rgba(220, 220, 220), truncateString(errStr, 42).c_str(), cardW - 24.0f, 0.85f);
+        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 142.0f, 0.36f,
                          Ui::rgba(180, 180, 180), "Pulsa [B] para cerrar", 0.85f);
     }
     else if (m_state == UpdateState::UP_TO_DATE) {
-        drawCenteredTextWithShadow(textBuf, cardX + cardW * 0.5f, cardY + 52.0f, 0.42f,
-                                   greenOk, "VERSION AL DIA", 0.85f);
+        drawCenteredTextWithShadowFit(textBuf, cardX + cardW * 0.5f, cardY + 52.0f, 0.42f,
+                                      greenOk, "VERSION AL DIA", cardW - 24.0f, 0.85f);
         char upBuf[64];
         std::snprintf(upBuf, sizeof(upBuf), "Tienes la ultima version instalada (v%s)", CURRENT_VERSION_STR);
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 90.0f, 0.33f,
-                         Ui::rgba(240, 240, 255), upBuf, 0.85f);
-        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 140.0f, 0.30f,
+        drawCenteredTextFit(textBuf, cardX + cardW * 0.5f, cardY + 90.0f, 0.36f,
+                            Ui::rgba(240, 240, 255), upBuf, cardW - 24.0f, 0.85f);
+        drawCenteredText(textBuf, cardX + cardW * 0.5f, cardY + 142.0f, 0.36f,
                          Ui::rgba(180, 180, 180), "Pulsa [B] para cerrar", 0.85f);
     }
 }
@@ -783,10 +783,10 @@ void AppUpdater::renderBottomScreen(C2D_TextBuf textBuf, float screenW, float sc
                         "MAS TARDE", "Pulsa [B] para continuar", textBuf, false, 0.80f);
     }
     else if (m_state == UpdateState::DOWNLOADING) {
-        drawCenteredText(textBuf, screenW * 0.5f, cardY + 42.0f, 0.38f,
-                         Ui::rgba(255, 102, 171), "Descargando actualizacion...", 0.85f);
-        drawCenteredText(textBuf, screenW * 0.5f, cardY + 72.0f, 0.30f,
-                         Ui::rgba(200, 200, 220), "Puedes cancelar en cualquier momento.", 0.85f);
+        drawCenteredTextFit(textBuf, screenW * 0.5f, cardY + 42.0f, 0.39f,
+                            Ui::rgba(255, 102, 171), "Descargando actualizacion...", cardW - 20.0f, 0.85f);
+        drawCenteredTextFit(textBuf, screenW * 0.5f, cardY + 72.0f, 0.36f,
+                            Ui::rgba(200, 200, 220), "Puedes cancelar en cualquier momento.", cardW - 20.0f, 0.85f);
 
         float btnW = 210.0f;
         float btnH = 38.0f;
@@ -796,12 +796,12 @@ void AppUpdater::renderBottomScreen(C2D_TextBuf textBuf, float screenW, float sc
                         "CANCELAR", "Pulsa [B] para abortar", textBuf, false, 0.80f);
     }
     else if (m_state == UpdateState::INSTALLING) {
-        drawCenteredText(textBuf, screenW * 0.5f, cardY + 55.0f, 0.38f,
-                         Ui::rgba(56, 210, 255), "Instalando en sistema...", 0.85f);
-        drawCenteredText(textBuf, screenW * 0.5f, cardY + 95.0f, 0.32f,
-                         Ui::rgba(200, 200, 220), "Controles bloqueados hasta", 0.85f);
-        drawCenteredText(textBuf, screenW * 0.5f, cardY + 115.0f, 0.32f,
-                         Ui::rgba(200, 200, 220), "finalizar la instalacion.", 0.85f);
+        drawCenteredTextFit(textBuf, screenW * 0.5f, cardY + 55.0f, 0.39f,
+                            Ui::rgba(56, 210, 255), "Instalando en sistema...", cardW - 20.0f, 0.85f);
+        drawCenteredTextFit(textBuf, screenW * 0.5f, cardY + 95.0f, 0.36f,
+                            Ui::rgba(200, 200, 220), "Controles bloqueados hasta", cardW - 20.0f, 0.85f);
+        drawCenteredTextFit(textBuf, screenW * 0.5f, cardY + 115.0f, 0.36f,
+                            Ui::rgba(200, 200, 220), "finalizar la instalacion.", cardW - 20.0f, 0.85f);
     }
     else if (m_state == UpdateState::COMPLETE) {
         float btnW = 240.0f;

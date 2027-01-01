@@ -133,7 +133,7 @@ void runGameplayScreen(AppContext& ctx) {
                 auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
                 C2D_TargetClear(curTop, Ui::rgba(10, 7, 20));
-                C2D_SceneBegin(curTop);
+                ctx.beginTopScene(curTop);
 
                 float dBg = depthShift(-3.0f);
                 Ui::backdrop(400.0f, 240.0f, static_cast<float>(ctx.animTick),
@@ -212,7 +212,7 @@ void runGameplayScreen(AppContext& ctx) {
 
             // --- PANTALLA INFERIOR: MEDALLÓN OSU!LAZER PULSANTE CON ANILLO DE CARGA ---
             C2D_TargetClear(ctx.bottomScreen, Ui::rgba(10, 7, 20));
-            C2D_SceneBegin(ctx.bottomScreen);
+            ctx.beginBottomScene();
             Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick),
                          Ui::rgba(20, 13, 36), Ui::rgba(10, 7, 18), lazerPink, 0.01f);
 
@@ -271,11 +271,11 @@ void runGameplayScreen(AppContext& ctx) {
     }
 
     if (ctx.isPaused) {
-        if (ctx.kDown & KEY_DUP) {
+        if (ctx.kNavDown & KEY_DUP) {
             ctx.pauseOption = (ctx.pauseOption + 2) % 3;
             ctx.audio.playHitSound(0);
         }
-        if (ctx.kDown & KEY_DDOWN) {
+        if (ctx.kNavDown & KEY_DDOWN) {
             ctx.pauseOption = (ctx.pauseOption + 1) % 3;
             ctx.audio.playHitSound(0);
         }
@@ -1058,10 +1058,10 @@ void runGameplayScreen(AppContext& ctx) {
                     ctx.maniaEngine.adjustScrollSpeed(+0.1f);
                     ctx.audio.playHitSound(0);
                 } else if (ctx.kHeld & KEY_SELECT) {
-                    if (ctx.kDown & KEY_DDOWN) {
+                    if (ctx.kNavDown & KEY_DDOWN) {
                         ctx.maniaEngine.adjustScrollSpeed(-0.1f);
                         ctx.audio.playHitSound(0);
-                    } else if (ctx.kDown & KEY_DUP) {
+                    } else if (ctx.kNavDown & KEY_DUP) {
                         ctx.maniaEngine.adjustScrollSpeed(+0.1f);
                         ctx.audio.playHitSound(0);
                     }
@@ -1901,8 +1901,8 @@ void runGameplayScreen(AppContext& ctx) {
         // Marcador en vivo (Leaderboard) estilo osu!lazer en el margen izquierdo (z = 0.71f..0.75f)
         if (drawFullHud && !isTaikoPlay && !ctx.multiMgr.inMultiplayer) {
             float lbX = (6.0f + dFrontHud);
-            float lbW = 76.0f;
-            float lbH = 25.0f;
+            float lbW = 84.0f;
+            float lbH = 28.0f;
             float startY = 42.0f;
 
             int tJudged = ctx.count300 + ctx.count100 + ctx.count50 + ctx.countMiss;
@@ -1972,12 +1972,12 @@ void runGameplayScreen(AppContext& ctx) {
 
                 Ui::slantRect(lbX, ey, lbW, lbH, -4.0f, 0.71f, cBg);
                 Ui::slantRect(lbX, ey, 3.0f, lbH, -4.0f, 0.72f, cAccent);
-                drawText(ctx.textBuf, lbX + 6.0f, ey + 2.5f, 0.30f, ent.isLive ? lazerCyan : ctx.clrWhite, ent.tag, 0.74f);
-                drawText(ctx.textBuf, lbX + 23.0f, ey + 3.0f, 0.28f, ent.isLive ? lazerPink : ctx.clrMuted, ent.name, 0.74f);
-                drawCenteredText(ctx.textBuf, lbX + lbW - 11.0f, ey + 8.5f, 0.35f, ent.grClr, ent.gr, 0.74f);
+                drawText(ctx.textBuf, lbX + 6.0f, ey + 2.0f, 0.35f, ent.isLive ? lazerCyan : ctx.clrWhite, ent.tag, 0.74f);
+                drawTextFit(ctx.textBuf, lbX + 24.0f, ey + 2.0f, 0.35f, ent.isLive ? lazerPink : ctx.clrMuted, ent.name, 38.0f, 0.74f);
+                drawCenteredText(ctx.textBuf, lbX + lbW - 12.0f, ey + 9.5f, 0.36f, ent.grClr, ent.gr, 0.74f);
                 char sBuf[32];
                 std::snprintf(sBuf, sizeof(sBuf), "%d", ent.pts);
-                drawText(ctx.textBuf, lbX + 6.0f, ey + 13.5f, 0.28f, ctx.clrWhite, sBuf, 0.74f);
+                drawTextFit(ctx.textBuf, lbX + 6.0f, ey + 15.0f, 0.35f, ctx.clrWhite, sBuf, lbW - 12.0f, 0.74f);
             }
         }
 
@@ -2251,13 +2251,13 @@ void runGameplayScreen(AppContext& ctx) {
         C3D_RenderTarget* curTop = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
         float eyeSign = ctx.stereoActive ? ((eye == 0) ? 1.0f : -1.0f) : 0.0f;
         C2D_TargetClear(curTop, ctx.clrBgDark);
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
         renderPlayfield(400.0f, PLAYFIELD_TOP_OFFSET_X, PLAYFIELD_TOP_OFFSET_Y, eyeSign, ctx.slider3D, true);
     }
 
     // --- PANTALLA INFERIOR: JUEGO TÁCTIL DIRECTO 1:1, SUPERFICIE DE TABLET O PAUSA ---
     C2D_TargetClear(ctx.bottomScreen, ctx.clrTabletBg);
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
 
     if (ctx.isPaused) {
         u32 lazerPink = Ui::rgba(255, 102, 171, 255);

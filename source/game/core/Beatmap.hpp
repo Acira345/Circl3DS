@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstdint>
 #include <dirent.h>
+#include <memory>
+#include <new>
 
 enum HitState {
     NOT_HIT,
@@ -434,7 +436,8 @@ struct Beatmap {
 
         for (size_t i = 1; i < samples.size(); ++i) {
             int t = samples[i].time;
-            while (t > currentSectionEnd) {
+            int stepGuard = 0;
+            while (t > currentSectionEnd && stepGuard < 20000) {
                 aimPeaks.push_back(maxAimInSec);
                 speedPeaks.push_back(maxSpeedInSec);
                 if (outGraph) rawStrains.push_back(maxAimInSec + maxSpeedInSec);
@@ -443,6 +446,10 @@ struct Beatmap {
                 maxAimInSec = curAimStrain;
                 maxSpeedInSec = curSpeedStrain;
                 currentSectionEnd += sectionLen;
+                stepGuard++;
+            }
+            if (stepGuard >= 20000) {
+                currentSectionEnd = t + sectionLen;
             }
 
             float dt = std::max(25.0f, static_cast<float>(samples[i].time - samples[i - 1].time));
@@ -807,11 +814,14 @@ struct Beatmap {
     }
 
     bool loadFromFile(const std::string& path, bool metadataOnly = false) {
-        std::ifstream file(path.c_str());
+        static constexpr size_t kIoBufSize = 16384;
+        std::unique_ptr<char[]> iobuf(new (std::nothrow) char[kIoBufSize]);
+        std::ifstream file;
+        if (iobuf) {
+            file.rdbuf()->pubsetbuf(iobuf.get(), static_cast<std::streamsize>(kIoBufSize));
+        }
+        file.open(path.c_str());
         if (!file.is_open()) return false;
-
-        char iobuf[16384];
-        file.rdbuf()->pubsetbuf(iobuf, sizeof(iobuf));
 
         filePath = path;
         folderPath = extractFolder(path);
@@ -1218,7 +1228,9 @@ struct Beatmap {
                         float svMult = 1.0f;
                         getTimingAt(c.time, beatLen, svMult);
 
-                        float slideDuration = (c.pixelLength / (100.0f * diff.sliderMultiplier * svMult)) * beatLen;
+                        float safeSm = std::max(0.1f, diff.sliderMultiplier);
+                        float safeSv = std::max(0.05f, svMult);
+                        float slideDuration = (c.pixelLength / (100.0f * safeSm * safeSv)) * beatLen;
                         c.endTime = c.time + static_cast<int>(slideDuration * c.repeats);
 
                         float tickIntervalMs = (diff.sliderTickRate > 0.1f) ? (beatLen / diff.sliderTickRate) : beatLen;

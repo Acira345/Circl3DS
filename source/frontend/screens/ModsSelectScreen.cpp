@@ -201,20 +201,20 @@ void renderModsBottom(AppContext& ctx, bool isMultiplayer) {
     Ui::pill(252.0f, 4.0f, 58.0f, 18.0f, 0.25f, multPillBg);
     drawCenteredText(ctx.textBuf, 281.0f, 13.0f, 0.34f, ctx.clrWhite, bMult, 0.30f);
 
-    // Barra de 4 Tabs (y = 28..44)
+    // Barra de 4 Tabs (y = 26..46)
     int curTab = std::max(0, std::min(ctx.modTab, 3));
     for (int t = 0; t < 4; ++t) {
         float tx = 6.0f + t * 78.0f;
         bool isSel = (curTab == t);
         u32 tBg = isSel ? Ui::rgba(20, 40, 68, 250) : Ui::rgba(20, 18, 32, 220);
         u32 tBrd = isSel ? Ui::rgba(0, 229, 255) : Ui::rgba(45, 40, 60);
-        Ui::panel(tx, 28.0f, 74.0f, 17.0f, 0.20f, tBg, tBrd);
-        drawCenteredText(ctx.textBuf, tx + 37.0f, 36.5f, 0.27f, isSel ? ctx.clrWhite : Ui::rgba(148, 163, 184), Localization::get(s_tabNames[t]), 0.25f);
+        Ui::panel(tx, 26.0f, 74.0f, 20.0f, 0.20f, tBg, tBrd);
+        drawCenteredTextFit(ctx.textBuf, tx + 37.0f, 36.0f, 0.36f, isSel ? ctx.clrWhite : Ui::rgba(148, 163, 184), Localization::get(s_tabNames[t]), 68.0f, 0.25f);
     }
 
-    // Subtítulos de Categoría (y = 48)
-    drawText(ctx.textBuf, 12.0f, 48.0f, 0.30f, Ui::rgba(180, 190, 210), Localization::get(s_catHeaders[curTab][0]), 0.22f);
-    drawText(ctx.textBuf, 166.0f, 48.0f, 0.30f, Ui::rgba(180, 190, 210), Localization::get(s_catHeaders[curTab][1]), 0.22f);
+    // Subtítulos de Categoría (y = 47)
+    drawTextFit(ctx.textBuf, 12.0f, 47.0f, 0.36f, Ui::rgba(180, 190, 210), Localization::get(s_catHeaders[curTab][0]), 144.0f, 0.22f);
+    drawTextFit(ctx.textBuf, 166.0f, 47.0f, 0.36f, Ui::rgba(180, 190, 210), Localization::get(s_catHeaders[curTab][1]), 144.0f, 0.22f);
 
     // Tarjetas de Mods de la pestaña actual
     int cardCount = s_tabCardCount[curTab];
@@ -222,7 +222,7 @@ void renderModsBottom(AppContext& ctx, bool isMultiplayer) {
         int col = i % 2;
         int row = i / 2;
         float cx = 10.0f + col * 155.0f;
-        float cy = 60.0f + row * 64.0f;
+        float cy = 62.0f + row * 63.0f;
         float cw = 145.0f;
         float ch = 58.0f;
 
@@ -242,19 +242,19 @@ void renderModsBottom(AppContext& ctx, bool isMultiplayer) {
         u32 badgeBg = active ? card.accentColor : Ui::rgba(28, 34, 52, 240);
         u32 badgeTxt = active ? Ui::rgba(12, 14, 22) : Ui::rgba(148, 163, 184);
         Ui::panel(cx + 8.0f, cy + 13.0f, 32.0f, 32.0f, 0.24f, badgeBg, active ? Ui::rgba(255, 255, 255) : Ui::rgba(45, 55, 80));
-        drawCenteredText(ctx.textBuf, cx + 24.0f, cy + 29.0f, 0.42f, badgeTxt, card.badge, 0.28f);
+        drawCenteredTextFit(ctx.textBuf, cx + 24.0f, cy + 29.0f, 0.42f, badgeTxt, card.badge, 28.0f, 0.28f);
 
         // Nombre y multiplicador
-        drawTextWithShadow(ctx.textBuf, cx + 46.0f, cy + 13.0f, 0.38f, ctx.clrWhite, card.name, 0.26f);
-        drawText(ctx.textBuf, cx + 46.0f, cy + 28.0f, 0.30f, active ? Ui::rgba(0, 229, 255) : Ui::rgba(148, 163, 184), Localization::get(card.multDescId), 0.26f);
+        drawTextWithShadowFit(ctx.textBuf, cx + 46.0f, cy + 10.0f, 0.40f, ctx.clrWhite, card.name, 94.0f, 0.26f);
+        drawTextFit(ctx.textBuf, cx + 46.0f, cy + 25.0f, 0.36f, active ? Ui::rgba(0, 229, 255) : Ui::rgba(148, 163, 184), Localization::get(card.multDescId), 94.0f, 0.26f);
 
         // Pill de estado
         if (active) {
-            Ui::pill(cx + cw - 48.0f, cy + 34.0f, 42.0f, 16.0f, 0.25f, Ui::rgba(0, 229, 255));
-            drawCenteredText(ctx.textBuf, cx + cw - 27.0f, cy + 42.0f, 0.28f, Ui::rgba(10, 12, 18), LOC(STR_ON), 0.30f);
+            Ui::pill(cx + cw - 48.0f, cy + 37.0f, 42.0f, 17.0f, 0.25f, Ui::rgba(0, 229, 255));
+            drawCenteredTextFit(ctx.textBuf, cx + cw - 27.0f, cy + 45.5f, 0.36f, Ui::rgba(10, 12, 18), LOC(STR_ON), 36.0f, 0.30f);
         } else {
-            Ui::pill(cx + cw - 42.0f, cy + 34.0f, 36.0f, 16.0f, 0.25f, Ui::rgba(28, 34, 52));
-            drawCenteredText(ctx.textBuf, cx + cw - 24.0f, cy + 42.0f, 0.28f, Ui::rgba(100, 116, 139), LOC(STR_OFF), 0.30f);
+            Ui::pill(cx + cw - 44.0f, cy + 37.0f, 38.0f, 17.0f, 0.25f, Ui::rgba(28, 34, 52));
+            drawCenteredTextFit(ctx.textBuf, cx + cw - 25.0f, cy + 45.5f, 0.36f, Ui::rgba(100, 116, 139), LOC(STR_OFF), 32.0f, 0.30f);
         }
     }
 
@@ -262,15 +262,15 @@ void renderModsBottom(AppContext& ctx, bool isMultiplayer) {
     // Botón Desactivar Todos
     Ui::panel(10.0f, 192.0f, 145.0f, 40.0f, 0.20f, Ui::rgba(30, 24, 42, 240), Ui::rgba(255, 209, 102));
     Ui::pill(16.0f, 198.0f, 24.0f, 24.0f, 0.24f, Ui::rgba(255, 209, 102));
-    drawCenteredText(ctx.textBuf, 28.0f, 210.0f, 0.34f, Ui::rgba(14, 10, 20), "Y", 0.28f);
-    drawTextWithShadow(ctx.textBuf, 46.0f, 204.0f, 0.34f, ctx.clrWhite, LOC(STR_MOD_RESET_ALL), 0.26f);
+    drawCenteredText(ctx.textBuf, 28.0f, 210.0f, 0.38f, Ui::rgba(14, 10, 20), "Y", 0.28f);
+    drawTextWithShadowFit(ctx.textBuf, 46.0f, 204.0f, 0.38f, ctx.clrWhite, LOC(STR_MOD_RESET_ALL), 104.0f, 0.26f);
 
     // Botón Volver / Listo
     Ui::panel(165.0f, 192.0f, 145.0f, 40.0f, 0.20f, Ui::rgba(20, 38, 52, 240), Ui::rgba(0, 229, 255));
     Ui::pill(171.0f, 198.0f, 24.0f, 24.0f, 0.24f, Ui::rgba(0, 229, 255));
-    drawCenteredText(ctx.textBuf, 183.0f, 210.0f, 0.34f, Ui::rgba(14, 10, 20), "B", 0.28f);
+    drawCenteredText(ctx.textBuf, 183.0f, 210.0f, 0.38f, Ui::rgba(14, 10, 20), "B", 0.28f);
     const char* bLabel = isMultiplayer ? LOC(STR_MOD_BACK_TO_ROOM) : LOC(STR_DONE);
-    drawTextWithShadow(ctx.textBuf, 201.0f, 204.0f, 0.34f, ctx.clrWhite, bLabel, 0.26f);
+    drawTextWithShadowFit(ctx.textBuf, 201.0f, 204.0f, 0.38f, ctx.clrWhite, bLabel, 104.0f, 0.26f);
 }
 
 void handleModsInput(AppContext& ctx, bool isMultiplayer) {
@@ -287,12 +287,12 @@ void handleModsInput(AppContext& ctx, bool isMultiplayer) {
     int curTab = std::max(0, std::min(ctx.modTab, 3));
     int numCards = s_tabCardCount[curTab];
 
-    if (ctx.kDown & (KEY_DLEFT | KEY_DRIGHT)) {
+    if (ctx.kNavDown & (KEY_DLEFT | KEY_DRIGHT)) {
         ctx.modCursor ^= 1;
         if (ctx.modCursor >= numCards) ctx.modCursor = numCards - 1;
         ctx.audio.playHitSound(0);
     }
-    if (ctx.kDown & (KEY_DUP | KEY_DDOWN)) {
+    if (ctx.kNavDown & (KEY_DUP | KEY_DDOWN)) {
         ctx.modCursor ^= 2;
         if (ctx.modCursor >= numCards) ctx.modCursor = numCards - 1;
         ctx.audio.playHitSound(0);
@@ -397,6 +397,11 @@ void runModsSelectScreen(AppContext& ctx) {
         ctx.rotateMenuSong();
     }
     ctx.multiMgr.update(false);
+    if (!ctx.multiMgr.inMultiplayer) {
+        ctx.multiMgr.startBrowser(ctx.sysUser);
+        ctx.appState = STATE_MULTI_BROWSER;
+        return;
+    }
 
     handleModsInput(ctx, true);
     if (ctx.appState != STATE_MODS_SELECT) return;
@@ -414,14 +419,14 @@ void runModsSelectScreen(AppContext& ctx) {
         C3D_RenderTarget* curTop = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
         float eyeSign = ctx.stereoActive ? ((eye == 0) ? 1.0f : -1.0f) : 0.0f;
         C2D_TargetClear(curTop, ctx.clrBgDark);
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
 
         renderModsTop(ctx, eyeSign, baseCS, baseAR, baseOD, baseHP, title, version);
         Ui::drawTransition(400.0f, 240.0f, ctx.screenFade, ctx.clrPrimary);
     }
 
     C2D_TargetClear(ctx.bottomScreen, ctx.clrTabletBg);
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
 
     renderModsBottom(ctx, true);
     Ui::drawTransition(320.0f, 240.0f, ctx.screenFade, ctx.clrPrimary);

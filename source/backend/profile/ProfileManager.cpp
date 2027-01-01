@@ -65,11 +65,11 @@ struct MiiImageCandidate {
     bool isSquare;
 };
 
-void ProfileManager::loadAvatar() {
+void ProfileManager::loadAvatar(bool allowDcimScan) {
     avatarTex.unload();
     avatarPath = "";
 
-    // 1. Comprobar si ya existe una foto o avatar en la carpeta del juego
+    // 1. Comprobar si ya existe una foto o avatar en la carpeta del juego (rápido, sin escanear DCIM)
     static const char* customPaths[] = {
         "sdmc:/3ds/circl3ds/avatar.png",
         "sdmc:/3ds/circl3ds/avatar.jpg",
@@ -90,19 +90,28 @@ void ProfileManager::loadAvatar() {
             std::fclose(f);
             if (avatarTex.loadFromFile(p, 128, 128)) {
                 avatarPath = p;
+                avatarScanAttempted = true;
                 return;
             }
         }
     }
 
-    // 2. Si no hay avatar local, buscar automáticamente fotos exportadas desde el Editor de Mii en DCIM
+    if (!allowDcimScan) {
+        return;
+    }
+    avatarScanAttempted = true;
+
+    // 2. Si no hay avatar local y se solicitó escaneo perezoso, buscar en DCIM con límite seguro
     std::vector<MiiImageCandidate> candidates;
+    int scannedCount = 0;
+    static constexpr int kMaxDcimFiles = 256;
 
     auto scanDir = [&](const std::string& dirPath) {
+        if (scannedCount >= kMaxDcimFiles) return;
         DIR* d = opendir(dirPath.c_str());
         if (!d) return;
         struct dirent* ent = nullptr;
-        while ((ent = readdir(d)) != nullptr) {
+        while ((ent = readdir(d)) != nullptr && scannedCount < kMaxDcimFiles) {
             if (ent->d_name[0] == '.') continue;
             std::string fname = ent->d_name;
             std::string fpath = dirPath + "/" + fname;
@@ -115,6 +124,7 @@ void ProfileManager::loadAvatar() {
             if (lower.length() > 4 && (lower.rfind(".jpg") == lower.length() - 4 ||
                                        lower.rfind(".jpeg") == lower.length() - 5 ||
                                        lower.rfind(".png") == lower.length() - 4)) {
+                scannedCount++;
                 // Verificar si existe un archivo .mpo con el mismo prefijo (foto 3D de cámara)
                 std::string baseWithoutExt = fpath.substr(0, fpath.rfind('.'));
                 bool hasMpo = false;
@@ -130,14 +140,16 @@ void ProfileManager::loadAvatar() {
                 struct stat st;
                 time_t mt = 0;
                 if (stat(fpath.c_str(), &st) == 0) {
+                    if (st.st_size <= 0 || st.st_size > 4 * 1024 * 1024) continue;
                     mt = st.st_mtime;
+                } else {
+                    continue;
                 }
 
                 int w = 0, h = 0, comp = 0;
-                if (stbi_info(fpath.c_str(), &w, &h, &comp) && w > 0 && h > 0) {
+                if (stbi_info(fpath.c_str(), &w, &h, &comp) && w > 0 && h > 0 && w <= 2048 && h <= 2048) {
                     bool isCamera = hasMpo || (w == 640 && h == 480);
                     bool isSquare = (w == h && w >= 64);
-                    // Aceptar imágenes cuadradas de Mii Maker o imágenes que no sean de cámara
                     if (isSquare || !isCamera) {
                         candidates.push_back({fpath, mt, w, h, isSquare});
                     }
@@ -150,7 +162,7 @@ void ProfileManager::loadAvatar() {
     DIR* dcimDir = opendir("sdmc:/DCIM");
     if (dcimDir) {
         struct dirent* ent = nullptr;
-        while ((ent = readdir(dcimDir)) != nullptr) {
+        while ((ent = readdir(dcimDir)) != nullptr && scannedCount < kMaxDcimFiles) {
             if (ent->d_name[0] == '.') continue;
             std::string sub = std::string("sdmc:/DCIM/") + ent->d_name;
             struct stat s;
@@ -162,9 +174,6 @@ void ProfileManager::loadAvatar() {
     }
     scanDir("sdmc:/DCIM");
 
-    // Ordenar los candidatos:
-    // 1. Prioridad: Imágenes cuadradas (1:1, formato típico de Mii Maker)
-    // 2. Más recientes primero
     if (!candidates.empty()) {
         std::sort(candidates.begin(), candidates.end(), [](const MiiImageCandidate& a, const MiiImageCandidate& b) {
             if (a.isSquare != b.isSquare) return a.isSquare > b.isSquare;
@@ -174,7 +183,6 @@ void ProfileManager::loadAvatar() {
         for (const auto& cand : candidates) {
             if (avatarTex.loadFromFile(cand.path, 128, 128)) {
                 avatarPath = cand.path;
-                // Guardar copia local permanente en sdmc:/3ds/circl3ds/avatar.jpg
                 OszExtractor::ensureDirectoryRecursive("sdmc:/3ds/circl3ds");
                 copyFile(cand.path.c_str(), "sdmc:/3ds/circl3ds/avatar.jpg");
                 return;
@@ -183,14 +191,13 @@ void ProfileManager::loadAvatar() {
     }
 }
 
-void ProfileManager::init(const std::string& fallbackUsername) {
-    mii.name = fallbackUsername.empty() ? "Player3DS" : fallbackUsername;
-    mii.favoriteColor = 6; // Celeste / Cyan (el color de Dig9)
-    mii.skinColor = 0;
-    mii.isFemale = false;
-    mii.hasValidMii = false;
-    selectedRivalIndex = -1; // Siempre comenzar en Mi Perfil
+void ProfileManager::ensureAvatarLoaded() {
+    if (!avatarTex.loaded && !avatarScanAttempted) {
+        loadAvatar(true);
+    }
+}
 
+void ProfileManager::refreshMiiFromFrd() {
     bool miiFound = false;
 
     // 1. Obtener directamente el Mii con la corona (Mii Principal del sistema) mediante el servicio de amigos (FRD)
@@ -252,13 +259,23 @@ void ProfileManager::init(const std::string& fallbackUsername) {
                     mii.bdayMonth     = pMii->mii_details.bday_month;
                     mii.bdayDay       = pMii->mii_details.bday_day;
                     mii.hasValidMii   = true;
-                    miiFound          = true;
                 }
             }
         }
     }
+}
 
-    loadAvatar();
+void ProfileManager::init(const std::string& fallbackUsername) {
+    mii.name = fallbackUsername.empty() ? "Player3DS" : fallbackUsername;
+    mii.favoriteColor = 6;
+    mii.skinColor = 0;
+    mii.isFemale = false;
+    mii.hasValidMii = false;
+    selectedRivalIndex = -1;
+    avatarScanAttempted = false;
+
+    // Arranque rápido: no bloquear con frdInit ni escanear sdmc:/DCIM antes del frame 1
+    loadAvatar(false);
     scanStreetPassInbox();
 }
 
@@ -498,7 +515,7 @@ void ProfileManager::clearRivals() {
     }
 }
 
-bool ProfileManager::exportCardImage(const std::string& customPath) {
+bool ProfileManager::exportCardImage(const std::string& customPath, bool flipped) {
     u16 fbW = 0, fbH = 0;
     u8* fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &fbW, &fbH);
     if (!fb) return false;
@@ -537,7 +554,9 @@ bool ProfileManager::exportCardImage(const std::string& customPath) {
 
         for (int y = outH - 1; y >= 0; --y) {
             for (int x = 0; x < outW; ++x) {
-                int srcIdx = (x * 240 + (239 - y)) * 3;
+                int srcIdx = flipped
+                    ? (((399 - x) * 240 + y) * 3)
+                    : ((x * 240 + (239 - y)) * 3);
                 u8 b = fb[srcIdx + 0];
                 u8 g = fb[srcIdx + 1];
                 u8 r = fb[srcIdx + 2];

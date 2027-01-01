@@ -117,15 +117,15 @@ void runMainMenuScreen(AppContext& ctx) {
         if (ctx.kDown & (KEY_Y | KEY_SELECT)) {
             ctx.audio.playHitSound(2);
             ctx.profileMgr.selectedRivalIndex = -1;
-            ctx.profileMgr.loadAvatar();
+            ctx.profileMgr.ensureAvatarLoaded();
             ctx.profileMgr.refreshStats(ctx.scoreMgr, ctx.songMgr);
             ctx.appState = STATE_PROFILE;
             return;
         }
 
         // Cambiar cancion del menu manualmente con L/R o Cruceta Izq/Der
-        if (!ctx.songMgr.sets.empty() && (ctx.kDown & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT))) {
-            int dir = (ctx.kDown & (KEY_R | KEY_DRIGHT)) ? 1 : -1;
+        if (!ctx.songMgr.sets.empty() && (ctx.kNavDown & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT))) {
+            int dir = (ctx.kNavDown & (KEY_R | KEY_DRIGHT)) ? 1 : -1;
             int nSets = static_cast<int>(ctx.songMgr.sets.size());
             ctx.selectedSet = (ctx.selectedSet + dir + nSets) % nSets;
             ctx.selectedDiff = 0;
@@ -155,11 +155,11 @@ void runMainMenuScreen(AppContext& ctx) {
                 ctx.mainMenuExpanded = false;
                 ctx.audio.playHitSound(0);
             } else {
-                if (ctx.kDown & KEY_DUP) {
+                if (ctx.kNavDown & KEY_DUP) {
                     ctx.mainMenuOption = (ctx.mainMenuOption + 5) % 6;
                     ctx.audio.playHitSound(0);
                 }
-                if (ctx.kDown & KEY_DDOWN) {
+                if (ctx.kNavDown & KEY_DDOWN) {
                     ctx.mainMenuOption = (ctx.mainMenuOption + 1) % 6;
                     ctx.audio.playHitSound(0);
                 }
@@ -201,10 +201,11 @@ void runMainMenuScreen(AppContext& ctx) {
                 ctx.updateSongPreview();
             } else if (ctx.mainMenuOption == 1) {
                 ctx.profileMgr.selectedRivalIndex = -1;
-                ctx.profileMgr.loadAvatar();
+                ctx.profileMgr.ensureAvatarLoaded();
                 ctx.profileMgr.refreshStats(ctx.scoreMgr, ctx.songMgr);
                 ctx.appState = STATE_PROFILE;
             } else if (ctx.mainMenuOption == 2) {
+                ctx.multiMgr.setOnlineServer(ctx.settings.onlineServerHost, ctx.settings.onlineServerPort);
                 ctx.multiMgr.startBrowser(ctx.sysUser);
                 ctx.appState = STATE_MULTI_BROWSER;
             } else if (ctx.mainMenuOption == 3) {
@@ -238,7 +239,7 @@ void runMainMenuScreen(AppContext& ctx) {
         C3D_RenderTarget* curTop = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
         float eyeSign = ctx.stereoActive ? ((eye == 0) ? 1.0f : -1.0f) : 0.0f;
         C2D_TargetClear(curTop, Ui::rgba(10, 7, 20));
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
         auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
         // 1. Fondo estilo osu!lazer con degradado oscuro y geometria flotante
@@ -336,7 +337,7 @@ void runMainMenuScreen(AppContext& ctx) {
     // PANTALLA INFERIOR (320x240, Tactil: Estado 1 Circulo / Estado 2 Desplegado)
     // =========================================================================
     C2D_TargetClear(ctx.bottomScreen, Ui::rgba(10, 6, 20));
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
 
     Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick),
                  Ui::rgba(16, 10, 30), Ui::rgba(10, 6, 20), pinkAccent, 0.01f);

@@ -8,6 +8,14 @@
 #include "../../backend/i18n/Localization.hpp"
 
 void drawCachedTextParse(C2D_Text* outText, C2D_TextBuf buf, const char* str);
+void drawText(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float z);
+void drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z);
+void drawTextWithShadow(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float z, u32 shadowColor);
+void drawRightAlignedText(C2D_TextBuf buf, float rx, float y, float scale, u32 color, const char* str, float z);
+void drawTextFit(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float maxWidth, float z);
+void drawCenteredTextFit(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float maxWidth, float z);
+void drawTextWithShadowFit(C2D_TextBuf buf, float x, float y, float scale, u32 color, const char* str, float maxWidth, float z, u32 shadowColor);
+void drawRightAlignedTextFit(C2D_TextBuf buf, float rx, float y, float scale, u32 color, const char* str, float maxWidth, float z);
 
 // Kit visual estilo osu! lazer: degradados, tarjetas inclinadas, triangulos flotantes, brillos y pildoras.
 namespace Ui {
@@ -188,36 +196,26 @@ inline void lazerHeader(float w, float z, const char* title, const char* rightTa
     C2D_DrawRectSolid(0.0f, h - 1.0f, z + 0.005f, w, 1.0f, withAlpha(accentClr, 90));
 
     // Pastilla Circl3DS a la izquierda
-    pill(10.0f, 4.0f, 38.0f, 16.0f, z + 0.01f, accentClr);
+    pill(10.0f, 4.0f, 40.0f, 16.0f, z + 0.01f, accentClr);
     if (textBuf) {
-        C2D_Text t;
-        drawCachedTextParse(&t, textBuf, "Circl");
-        float tw = 0.0f, th = 0.0f;
-        C2D_TextGetDimensions(&t, 0.34f, 0.34f, &tw, &th);
-        C2D_DrawText(&t, C2D_WithColor, 29.0f - tw * 0.5f, 12.0f - th * 0.5f, z + 0.02f, 0.34f, 0.34f, rgba(255, 255, 255));
-
-        // Titulo junto a la pastilla
-        if (title && title[0]) {
-            C2D_Text tTitle;
-            drawCachedTextParse(&tTitle, textBuf, title);
-            C2D_DrawText(&tTitle, C2D_WithColor, 54.0f, 5.5f, z + 0.02f, 0.40f, 0.40f, rgba(255, 255, 255));
-        }
+        drawCenteredTextFit(textBuf, 30.0f, 12.0f, 0.38f, rgba(255, 255, 255), "Circl", 34.0f, z + 0.02f);
 
         // Indicador derecho: Punto verde "Conectado" + separador + rightTag ("60 FPS")
         u32 dotClr = connected ? rgba(46, 213, 115) : rgba(160, 155, 180);
-        float dotX = w - 122.0f;
+        float dotX = std::round(w - 134.0f);
+        if (title && title[0]) {
+            drawTextFit(textBuf, 56.0f, 5.0f, 0.42f, rgba(255, 255, 255), title, std::max(40.0f, dotX - 66.0f), z + 0.02f);
+        }
+
         glow(dotX, 12.0f, z + 0.01f, 6.0f, withAlpha(dotClr, 90), 2);
         C2D_DrawCircleSolid(dotX, 12.0f, z + 0.02f, 3.2f, dotClr);
 
-        C2D_Text tConn;
-        drawCachedTextParse(&tConn, textBuf, connected ? LOC(STR_CONN_CONNECTED) : LOC(STR_CONN_LOCAL));
-        C2D_DrawText(&tConn, C2D_WithColor, dotX + 7.0f, 6.5f, z + 0.02f, 0.33f, 0.33f, dotClr);
+        drawTextFit(textBuf, dotX + 7.0f, 6.0f, 0.36f, dotClr,
+                    connected ? LOC(STR_CONN_CONNECTED) : LOC(STR_CONN_LOCAL), 68.0f, z + 0.02f);
 
         if (rightTag && rightTag[0]) {
-            C2D_DrawCircleSolid(w - 52.0f, 12.0f, z + 0.02f, 1.2f, rgba(130, 120, 155));
-            C2D_Text tRight;
-            drawCachedTextParse(&tRight, textBuf, rightTag);
-            C2D_DrawText(&tRight, C2D_WithColor, w - 45.0f, 6.5f, z + 0.02f, 0.33f, 0.33f, accentClr);
+            C2D_DrawCircleSolid(w - 57.0f, 12.0f, z + 0.02f, 1.2f, rgba(130, 120, 155));
+            drawTextFit(textBuf, w - 51.0f, 6.0f, 0.36f, accentClr, rightTag, 46.0f, z + 0.02f);
         }
     }
 }
@@ -226,63 +224,51 @@ inline void lazerHeader(float w, float z, const char* title, const char* rightTa
 inline void slantButton(float x, float y, float w, float h, float slant, u32 accentClr,
                         const char* title, const char* subtitle,
                         C2D_TextBuf textBuf = nullptr, bool selected = false, float z = 0.25f) {
-    float rx = selected ? (x - 4.0f) : x;
+    float rx = std::round(selected ? (x - 4.0f) : x);
+    float ry = std::round(y);
     if (selected) {
-        glow(rx + w * 0.5f, y + h * 0.5f, z - 0.02f, w * 0.45f, withAlpha(accentClr, 75), 3);
+        glow(rx + w * 0.5f, ry + h * 0.5f, z - 0.02f, w * 0.45f, withAlpha(accentClr, 75), 3);
     }
 
     // Sombra inclinada
-    slantRect(rx + 2.5f, y + 3.0f, w, h, slant, z - 0.01f, rgba(0, 0, 0, 130));
+    slantRect(rx + 2.5f, ry + 3.0f, w, h, slant, z - 0.01f, rgba(0, 0, 0, 130));
 
     // Cuerpo del paralelogramo con gradiente horizontal
     u32 leftBg  = selected ? lerpColor(rgba(34, 24, 56, 250), accentClr, 0.38f) : lerpColor(rgba(24, 18, 40, 242), accentClr, 0.16f);
     u32 rightBg = selected ? rgba(26, 18, 44, 248) : rgba(16, 12, 28, 238);
-    slantRectGrad(rx, y, w, h, slant, z, leftBg, rightBg);
+    slantRectGrad(rx, ry, w, h, slant, z, leftBg, rightBg);
 
     // Barra lateral izquierda inclinada de color acento
-    slantRect(rx, y, selected ? 7.5f : 5.5f, h, slant, z + 0.01f, accentClr);
+    slantRect(rx, ry, selected ? 7.5f : 5.5f, h, slant, z + 0.01f, accentClr);
 
     // Linea de brillo superior e inferior
     u32 topEdge = selected ? accentClr : rgba(255, 255, 255, 45);
-    C2D_DrawLine(rx + slant, y, topEdge, rx + w, y, withAlpha(topEdge, 25), selected ? 1.5f : 1.0f, z + 0.012f);
+    C2D_DrawLine(rx + slant, ry, topEdge, rx + w, ry, withAlpha(topEdge, 25), selected ? 1.5f : 1.0f, z + 0.012f);
     if (selected) {
-        C2D_DrawLine(rx, y + h, accentClr, rx + w - slant, y + h, withAlpha(accentClr, 40), 1.2f, z + 0.012f);
+        C2D_DrawLine(rx, ry + h, accentClr, rx + w - slant, ry + h, withAlpha(accentClr, 40), 1.2f, z + 0.012f);
     }
 
     if (textBuf) {
         bool compact = (w < 110.0f);
         if (title && title[0]) {
-            C2D_Text tTitle;
-            drawCachedTextParse(&tTitle, textBuf, title);
             if (compact) {
-                float tw = 0.0f, th = 0.0f;
-                float scl = 0.36f;
-                C2D_TextGetDimensions(&tTitle, scl, scl, &tw, &th);
-                float tx = rx + (w - tw) * 0.5f + 2.0f;
-                float ty = (subtitle && subtitle[0]) ? (y + 3.5f) : (y + (h - th) * 0.5f);
-                C2D_DrawText(&tTitle, C2D_WithColor, tx, ty, z + 0.02f, scl, scl, rgba(255, 255, 255));
+                float ty = (subtitle && subtitle[0]) ? (ry + h * 0.32f) : (ry + h * 0.5f);
+                drawCenteredTextFit(textBuf, rx + w * 0.5f + 2.0f, ty, 0.42f, rgba(255, 255, 255), title, w - 8.0f, z + 0.02f);
             } else {
-                C2D_DrawText(&tTitle, C2D_WithColor, rx + 15.0f, y + 4.5f, z + 0.02f, 0.44f, 0.44f, rgba(255, 255, 255));
+                float maxTW = w - (selected ? 38.0f : 22.0f);
+                drawTextFit(textBuf, rx + 15.0f, ry + 4.0f, 0.48f, rgba(255, 255, 255), title, maxTW, z + 0.02f);
             }
         }
         if (subtitle && subtitle[0]) {
-            C2D_Text tSub;
-            drawCachedTextParse(&tSub, textBuf, subtitle);
             u32 subClr = selected ? brighten(accentClr, 1.35f) : withAlpha(brighten(accentClr, 1.20f), 225);
             if (compact) {
-                float tw = 0.0f, th = 0.0f;
-                float scl = 0.30f;
-                C2D_TextGetDimensions(&tSub, scl, scl, &tw, &th);
-                float tx = rx + (w - tw) * 0.5f + 1.0f;
-                C2D_DrawText(&tSub, C2D_WithColor, tx, y + h - 13.0f, z + 0.02f, scl, scl, subClr);
+                drawCenteredTextFit(textBuf, rx + w * 0.5f + 1.0f, ry + h - 8.0f, 0.36f, subClr, subtitle, w - 8.0f, z + 0.02f);
             } else {
-                C2D_DrawText(&tSub, C2D_WithColor, rx + 15.0f, y + h - 14.5f, z + 0.02f, 0.30f, 0.30f, subClr);
+                drawTextFit(textBuf, rx + 15.0f, ry + h - 15.0f, 0.38f, subClr, subtitle, w - 22.0f, z + 0.02f);
             }
         }
         if (selected && !compact) {
-            C2D_Text tSel;
-            drawCachedTextParse(&tSel, textBuf, ">>");
-            C2D_DrawText(&tSel, C2D_WithColor, rx + w - 24.0f, y + h * 0.5f - 6.5f, z + 0.02f, 0.36f, 0.36f, accentClr);
+            drawText(textBuf, rx + w - 24.0f, ry + h * 0.5f - 7.0f, 0.38f, accentClr, ">>", z + 0.02f);
         }
     }
 }
@@ -403,47 +389,41 @@ inline void strainGraph(float x, float y, float w, float h, float z,
 
 // Indicador de métrica (CS, AR, OD, HP) con etiqueta, valor y barra sutil
 inline void metricGauge(float x, float y, const char* label, float val, float maxVal, C2D_TextBuf textBuf, float z = 0.5f) {
+    float rx = std::round(x);
+    float ry = std::round(y);
     if (textBuf && label) {
-        char buf[16];
+        char buf[24];
         std::snprintf(buf, sizeof(buf), "%s %.1f", label, val);
-        C2D_Text t;
-        C2D_TextParse(&t, textBuf, buf);
-        C2D_TextOptimize(&t);
-        C2D_DrawText(&t, C2D_WithColor, x + 1.0f, y + 1.0f, z + 0.015f, 0.37f, 0.37f, rgba(0, 0, 0, 210));
-        C2D_DrawText(&t, C2D_WithColor, x, y, z + 0.02f, 0.37f, 0.37f, rgba(255, 255, 255));
+        drawTextWithShadowFit(textBuf, rx, ry, 0.42f, rgba(255, 255, 255), buf, 46.0f, z + 0.02f, rgba(0, 0, 0, 210));
     }
     float barW = 44.0f;
     float barH = 4.5f;
     float ratio = std::max(0.0f, std::min(1.0f, val / maxVal));
-    pill(x, y + 14.0f, barW, barH, z + 0.01f, rgba(20, 15, 34, 210));
+    pill(rx, ry + 15.0f, barW, barH, z + 0.01f, rgba(20, 15, 34, 210));
     if (ratio > 0.02f) {
-        pill(x, y + 14.0f, std::max(barH, barW * ratio), barH, z + 0.02f, rgba(56, 210, 255));
+        pill(rx, ry + 15.0f, std::max(barH, barW * ratio), barH, z + 0.02f, rgba(56, 210, 255));
     }
 }
 
 // Pastilla de dificultad con estrellas y nombre
 inline void diffBadge(float x, float y, float stars, const char* name, C2D_TextBuf textBuf, bool active = false, float z = 0.5f) {
-    float w = 78.0f;
-    float h = 20.0f;
+    float rx = std::round(x);
+    float ry = std::round(y);
+    float w = 82.0f;
+    float h = 24.0f;
     u32 bg = active ? rgba(25, 75, 45, 245) : rgba(24, 20, 38, 230);
     u32 bdr = active ? rgba(46, 213, 115) : rgba(65, 55, 85);
-    panel(x, y, w, h, z, bg, bdr);
+    panel(rx, ry, w, h, z, bg, bdr);
     if (active) {
-        glow(x + w * 0.5f, y + h * 0.5f, z - 0.01f, 16.0f, rgba(46, 213, 115, 80), 2);
+        glow(rx + w * 0.5f, ry + h * 0.5f, z - 0.01f, 16.0f, rgba(46, 213, 115, 80), 2);
     }
     if (textBuf) {
         if (name && name[0]) {
-            C2D_Text t;
-            C2D_TextParse(&t, textBuf, name);
-            C2D_TextOptimize(&t);
-            C2D_DrawText(&t, C2D_WithColor, x + 5.0f, y + 2.0f, z + 0.02f, 0.28f, 0.28f, rgba(255, 255, 255));
+            drawTextFit(textBuf, rx + 5.0f, ry + 1.0f, 0.36f, rgba(255, 255, 255), name, w - 10.0f, z + 0.02f);
         }
         char sBuf[16];
         std::snprintf(sBuf, sizeof(sBuf), "*%.2f", stars);
-        C2D_Text tS;
-        C2D_TextParse(&tS, textBuf, sBuf);
-        C2D_TextOptimize(&tS);
-        C2D_DrawText(&tS, C2D_WithColor, x + 5.0f, y + 10.5f, z + 0.02f, 0.28f, 0.28f, active ? rgba(46, 213, 115) : rgba(255, 195, 40));
+        drawTextFit(textBuf, rx + 5.0f, ry + 11.0f, 0.36f, active ? rgba(46, 213, 115) : rgba(255, 195, 40), sBuf, w - 10.0f, z + 0.02f);
     }
 }
 
@@ -461,39 +441,29 @@ inline void drawFpsCounter(float screenW, float screenH, float fps, float frameM
                : (msClamped <= 25.0f) ? rgba(250, 190, 40, 235)
                                       : rgba(245, 65, 70, 235);
 
-    const float boxW = 42.0f;
-    const float rowH = 10.0f;
-    const float gapY = 1.5f;
+    const float boxW = 52.0f;
+    const float rowH = 12.0f;
+    const float gapY = 2.0f;
     const float totalH = rowH * 2.0f + gapY;
-    const float bx = screenW - boxW - 4.0f + dShift;
-    const float by = screenH - totalH - 3.0f;
+    const float bx = std::round(screenW - boxW - 4.0f + dShift);
+    const float by = std::round(screenH - totalH - 3.0f);
 
     // Fila 1: FPS
-    C2D_DrawRectSolid(bx, by, z, boxW, rowH, rgba(12, 10, 20, 210));
+    C2D_DrawRectSolid(bx, by, z, boxW, rowH, rgba(12, 10, 20, 215));
     C2D_DrawRectSolid(bx + boxW - 2.5f, by, z + 0.005f, 2.5f, rowH, fpsClr);
 
     // Fila 2: Frame time (ms)
     const float by2 = by + rowH + gapY;
-    C2D_DrawRectSolid(bx, by2, z, boxW, rowH, rgba(12, 10, 20, 210));
+    C2D_DrawRectSolid(bx, by2, z, boxW, rowH, rgba(12, 10, 20, 215));
     C2D_DrawRectSolid(bx + boxW - 2.5f, by2, z + 0.005f, 2.5f, rowH, msClr);
 
     char fpsBuf[20];
     std::snprintf(fpsBuf, sizeof(fpsBuf), "%dfps", fpsInt);
-    C2D_Text tFps;
-    C2D_TextParse(&tFps, textBuf, fpsBuf);
-    C2D_TextOptimize(&tFps);
-    float tw1 = 0.0f, th1 = 0.0f;
-    C2D_TextGetDimensions(&tFps, 0.31f, 0.31f, &tw1, &th1);
-    C2D_DrawText(&tFps, C2D_WithColor, bx + boxW - 5.0f - tw1, by + 0.5f, z + 0.01f, 0.31f, 0.31f, fpsClr);
+    drawRightAlignedTextFit(textBuf, bx + boxW - 5.0f, by + 0.0f, 0.38f, fpsClr, fpsBuf, boxW - 8.0f, z + 0.01f);
 
     char msBuf[20];
     std::snprintf(msBuf, sizeof(msBuf), "%.1fms", msClamped);
-    C2D_Text tMs;
-    C2D_TextParse(&tMs, textBuf, msBuf);
-    C2D_TextOptimize(&tMs);
-    float tw2 = 0.0f, th2 = 0.0f;
-    C2D_TextGetDimensions(&tMs, 0.30f, 0.30f, &tw2, &th2);
-    C2D_DrawText(&tMs, C2D_WithColor, bx + boxW - 5.0f - tw2, by2 + 0.5f, z + 0.01f, 0.30f, 0.30f, msClr);
+    drawRightAlignedTextFit(textBuf, bx + boxW - 5.0f, by2 + 0.0f, 0.38f, msClr, msBuf, boxW - 8.0f, z + 0.01f);
 }
 
 } // namespace Ui

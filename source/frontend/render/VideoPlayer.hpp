@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <memory>
+#include <new>
 #include "TextureLoader.hpp"
 
 // =============================================================================
@@ -39,8 +41,9 @@ private:
     Tex3DS_SubTexture subtex;
     C2D_Image image;
     bool texAllocated = false;
+    bool syncInit = false;
 
-    uint16_t mortonMap[VIDEO_PIXELS];
+    std::unique_ptr<uint16_t[]> mortonMap;
     u16* decodeBuf = nullptr;
     u16* readyBuf = nullptr;
 
@@ -83,7 +86,11 @@ private:
                (static_cast<uint32_t>(p[3]) << 24);
     }
 
-    void buildMortonTable() {
+    bool buildMortonTable() {
+        if (!mortonMap) {
+            mortonMap.reset(new (std::nothrow) uint16_t[VIDEO_PIXELS]);
+            if (!mortonMap) return false;
+        }
         static const u8 mortonLUT[8] = { 0, 1, 4, 5, 16, 17, 20, 21 };
         const u32 tilesPerRow = VIDEO_TEX_W >> 3;
         for (u32 dy = 0; dy < VIDEO_TEX_H; ++dy) {
@@ -96,6 +103,7 @@ private:
                 mortonMap[dy * VIDEO_TEX_W + dx] = static_cast<uint16_t>((tileIndex << 6) | inTileY | inTileX);
             }
         }
+        return true;
     }
 
     static void threadMain(void* arg) {
@@ -152,6 +160,11 @@ private:
                     break;
                 }
 
+                if (!mortonMap || !decodeBuf) {
+                    stbi_image_free(pixels);
+                    break;
+                }
+
                 // Convertir a formato Morton GPU_RGB565 de la PICA200 (16 bpp -> 64 KB)
                 if (static_cast<u32>(srcW) == VIDEO_TEX_W && static_cast<u32>(srcH) == VIDEO_TEX_H) {
                     // Ruta ultrarrapida 1:1 (256x128 exacto, sin reescalado)
@@ -168,7 +181,7 @@ private:
                     for (u32 dy = 0; dy < VIDEO_TEX_H; ++dy) {
                         u32 sy = (dy * static_cast<u32>(srcH)) / VIDEO_TEX_H;
                         const unsigned char* srcRow = pixels + (sy * srcW * 3);
-                        const uint16_t* mapRow = mortonMap + (dy * VIDEO_TEX_W);
+                        const uint16_t* mapRow = mortonMap.get() + (dy * VIDEO_TEX_W);
                         for (u32 dx = 0; dx < VIDEO_TEX_W; ++dx) {
                             u32 sx = (dx * static_cast<u32>(srcW)) / VIDEO_TEX_W;
                             const unsigned char* p = srcRow + (sx * 3);
@@ -275,13 +288,31 @@ private:
     }
 
 public:
+    VideoPlayer() = default;
+    ~VideoPlayer() { shutdown(); }
+    VideoPlayer(const VideoPlayer&) = delete;
+    VideoPlayer& operator=(const VideoPlayer&) = delete;
+
     bool init(bool isNew3DS = false) {
-        buildMortonTable();
+        shutdown();
+        LightLock_Init(&lock);
+        LightEvent_Init(&wake, RESET_ONESHOT);
+        syncInit = true;
+        quitThread = false;
+
+        if (!buildMortonTable()) {
+            shutdown();
+            return false;
+        }
         decodeBuf = static_cast<u16*>(std::calloc(VIDEO_PIXELS, sizeof(u16)));
         readyBuf  = static_cast<u16*>(std::calloc(VIDEO_PIXELS, sizeof(u16)));
-        if (!decodeBuf || !readyBuf) return false;
+        if (!decodeBuf || !readyBuf) {
+            shutdown();
+            return false;
+        }
 
         if (!C3D_TexInit(&tex, VIDEO_TEX_W, VIDEO_TEX_H, GPU_RGB565)) {
+            shutdown();
             return false;
         }
         C3D_TexSetFilter(&tex, GPU_LINEAR, GPU_LINEAR);
@@ -300,22 +331,24 @@ public:
         image.subtex = &subtex;
         texAllocated = true;
 
-        LightLock_Init(&lock);
-        LightEvent_Init(&wake, RESET_ONESHOT);
-        quitThread = false;
-
         s32 prio = 0x30;
         svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
         s32 workerPrio = std::min<s32>(0x3F, prio + 2);
 
-        APT_SetAppCpuTimeLimit(isNew3DS ? 70 : 30);
+        Result cpuRes = APT_SetAppCpuTimeLimit(30);
         if (isNew3DS) {
             // En New 3DS usar el núcleo 2 dedicado para no competir con el streaming de audio (núcleo 1)
             worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, 2, false);
         }
-        if (!worker) worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, 1, false);
+        if (!worker && R_SUCCEEDED(cpuRes)) {
+            worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, 1, false);
+        }
         if (!worker) worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, -2, false);
-        return worker != nullptr;
+        if (!worker) {
+            shutdown();
+            return false;
+        }
+        return true;
     }
 
     void shutdown() {
@@ -333,10 +366,11 @@ public:
         }
         if (decodeBuf) { std::free(decodeBuf); decodeBuf = nullptr; }
         if (readyBuf)  { std::free(readyBuf);  readyBuf = nullptr; }
+        mortonMap.reset();
     }
 
     void closeVideo() {
-        if (texAllocated) {
+        if (syncInit) {
             LightLock_Lock(&lock);
             fileGeneration++;
             reqFrameIdx = -1;

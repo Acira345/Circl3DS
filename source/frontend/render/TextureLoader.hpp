@@ -68,11 +68,14 @@ struct LoadedTexture {
         unsigned char* pixels = nullptr;
 
         // Leer la imagen completa en un solo bloque desde sdmc:/romfs: para evitar cientos de lecturas pequeñas en la SD
+        bool fileTooLargeOrInvalid = false;
         FILE* f = std::fopen(path.c_str(), "rb");
         if (f) {
             if (std::fseek(f, 0, SEEK_END) == 0) {
                 long fsz = std::ftell(f);
-                if (fsz > 0 && fsz <= 12 * 1024 * 1024 && std::fseek(f, 0, SEEK_SET) == 0) {
+                if (fsz <= 0 || fsz > 12 * 1024 * 1024) {
+                    fileTooLargeOrInvalid = true;
+                } else if (std::fseek(f, 0, SEEK_SET) == 0) {
                     unsigned char* fileBuf = static_cast<unsigned char*>(std::malloc(static_cast<size_t>(fsz)));
                     if (fileBuf) {
                         size_t nRead = std::fread(fileBuf, 1, static_cast<size_t>(fsz), f);
@@ -80,18 +83,37 @@ struct LoadedTexture {
                         f = nullptr;
                         if (nRead == static_cast<size_t>(fsz)) {
                             int infoW = 0, infoH = 0, infoComp = 0;
-                            if (stbi_info_from_memory(fileBuf, static_cast<int>(fsz), &infoW, &infoH, &infoComp) && infoComp == 3) {
-                                reqComp = 3; // Imágenes opacas (JPEG / RGB PNG) -> GPU_RGB565 (50% menos VRAM y transferencia)
+                            if (!stbi_info_from_memory(fileBuf, static_cast<int>(fsz), &infoW, &infoH, &infoComp) ||
+                                infoW <= 0 || infoH <= 0 ||
+                                static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) > 4096ULL * 2048ULL) {
+                                fileTooLargeOrInvalid = true;
+                            } else {
+                                if (infoComp == 3) {
+                                    reqComp = 3; // Imágenes opacas (JPEG / RGB PNG) -> GPU_RGB565
+                                }
+                                pixels = stbi_load_from_memory(fileBuf, static_cast<int>(fsz), &srcW, &srcH, &channels, reqComp);
                             }
-                            pixels = stbi_load_from_memory(fileBuf, static_cast<int>(fsz), &srcW, &srcH, &channels, reqComp);
+                        } else {
+                            fileTooLargeOrInvalid = true;
                         }
                         std::free(fileBuf);
+                    } else {
+                        fileTooLargeOrInvalid = true;
                     }
                 }
             }
             if (f) std::fclose(f);
         }
+        if (fileTooLargeOrInvalid) {
+            return false;
+        }
         if (!pixels) {
+            int infoW = 0, infoH = 0, infoComp = 0;
+            if (!stbi_info(path.c_str(), &infoW, &infoH, &infoComp) ||
+                infoW <= 0 || infoH <= 0 ||
+                static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) > 4096ULL * 2048ULL) {
+                return false;
+            }
             reqComp = 4;
             pixels = stbi_load(path.c_str(), &srcW, &srcH, &channels, reqComp);
         }
@@ -296,7 +318,16 @@ private:
     Thread worker = nullptr;
     LightLock lock;
     LightEvent wake;
+    bool syncInit = false;
     volatile bool quit = false;
+
+    void ensureSyncInit() {
+        if (!syncInit) {
+            LightLock_Init(&lock);
+            LightEvent_Init(&wake, RESET_ONESHOT);
+            syncInit = true;
+        }
+    }
 
     // Peticion pendiente (protegida por lock)
     std::string reqPath;
@@ -349,27 +380,37 @@ private:
     }
 
 public:
+    AsyncTextureLoader() = default;
+    ~AsyncTextureLoader() { stop(); }
+    AsyncTextureLoader(const AsyncTextureLoader&) = delete;
+    AsyncTextureLoader& operator=(const AsyncTextureLoader&) = delete;
+
     bool start(bool isNew3DS = false) {
-        LightLock_Init(&lock);
-        LightEvent_Init(&wake, RESET_ONESHOT);
+        if (worker) return true;
+        ensureSyncInit();
         quit = false;
 
         s32 prio = 0x30;
         svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
         s32 workerPrio = std::min<s32>(0x3F, prio + 1);
 
-        APT_SetAppCpuTimeLimit(isNew3DS ? 70 : 30);
+        Result cpuRes = APT_SetAppCpuTimeLimit(30);
         if (isNew3DS) {
             // En New 3DS / New 2DS XL el núcleo 2 es exclusivo para hilos secundarios de la app a 804 MHz
             worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, 2, false);
         }
-        if (!worker) worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, 1, false);
+        if (!worker && R_SUCCEEDED(cpuRes)) {
+            worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, 1, false);
+        }
         if (!worker) worker = threadCreate(threadMain, this, 64 * 1024, workerPrio, -2, false);
         return worker != nullptr;
     }
 
     void stop() {
-        if (!worker) return;
+        if (!worker) {
+            if (syncInit) result.release();
+            return;
+        }
         quit = true;
         LightEvent_Signal(&wake);
         threadJoin(worker, U64_MAX);
@@ -380,6 +421,8 @@ public:
 
     // Solicita cargar una imagen (no bloquea)
     void request(const std::string& path, int maxW, int maxH) {
+        if (!worker) return;
+        ensureSyncInit();
         LightLock_Lock(&lock);
         if (path != reqPath || resultFailed) {
             reqPath = path;
@@ -396,6 +439,7 @@ public:
 
     // Cancela cualquier peticion pendiente
     void cancel() {
+        if (!syncInit) return;
         LightLock_Lock(&lock);
         reqPath.clear();
         reqId++;
@@ -405,6 +449,7 @@ public:
     }
 
     bool isPending() {
+        if (!syncInit || !worker) return false;
         LightLock_Lock(&lock);
         bool p = !reqPath.empty() && !resultReady && !resultFailed;
         LightLock_Unlock(&lock);
@@ -413,7 +458,7 @@ public:
 
     // Llamar cada frame en el hilo principal. Devuelve true si se subio una textura nueva.
     bool poll(LoadedTexture& dst) {
-        if (!worker) return false;
+        if (!worker || !syncInit) return false;
         bool uploaded = false;
         LightLock_Lock(&lock);
         if (resultReady && resultId == reqId) {

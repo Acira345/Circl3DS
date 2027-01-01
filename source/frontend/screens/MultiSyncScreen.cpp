@@ -11,8 +11,9 @@ void runMultiSyncScreen(AppContext& ctx) {
         return;
     }
 
-    // Cancelar con B si el jugador decide abortar
-    if (ctx.kDown & KEY_B) {
+    // Cancelar con B o botón táctil inferior si el jugador decide abortar
+    bool touchedCancel = ctx.touchJustDown && ctx.touch.px >= 10.0f && ctx.touch.px <= 310.0f && ctx.touch.py >= 194.0f && ctx.touch.py <= 232.0f;
+    if ((ctx.kDown & KEY_B) || touchedCancel) {
         ctx.audio.playHitSound(0);
         if (ctx.multiMgr.isHost()) {
             ctx.multiMgr.notifyRoomClosed();
@@ -31,18 +32,18 @@ void runMultiSyncScreen(AppContext& ctx) {
         for (int eye = 0; eye < (ctx.stereoActive ? 2 : 1); ++eye) {
             C3D_RenderTarget* curTop = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
             C2D_TargetClear(curTop, ctx.clrBgDark);
-            C2D_SceneBegin(curTop);
+            ctx.beginTopScene(curTop);
             Ui::backdrop(400.0f, 240.0f, static_cast<float>(ctx.animTick), Ui::rgba(15, 11, 26), Ui::rgba(8, 6, 16), ctx.clrPrimary, 0.01f);
             Ui::panel(45.0f, 65.0f, 310.0f, 110.0f, 0.20f, Ui::rgba(20, 16, 34, 245), Ui::rgba(0, 229, 255));
-            drawCenteredTextWithShadow(ctx.textBuf, 200.0f, 90.0f, 0.46f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_PREP_RES), 0.25f);
-            drawCenteredText(ctx.textBuf, 200.0f, 116.0f, 0.34f, ctx.clrWhite, LOC(STR_MULTI_SYNC_LOADING_SUB), 0.25f);
+            drawCenteredTextWithShadowFit(ctx.textBuf, 200.0f, 90.0f, 0.46f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_PREP_RES), 290.0f, 0.25f);
+            drawCenteredTextFit(ctx.textBuf, 200.0f, 116.0f, 0.36f, ctx.clrWhite, LOC(STR_MULTI_SYNC_LOADING_SUB), 290.0f, 0.25f);
             Ui::slantRect(65.0f, 140.0f, 270.0f, 8.0f, -4.0f, 0.22f, Ui::rgba(25, 20, 42));
             Ui::slantRect(65.0f, 140.0f, 135.0f, 8.0f, -4.0f, 0.23f, Ui::rgba(0, 229, 255));
         }
         C2D_TargetClear(ctx.bottomScreen, ctx.clrBgDark);
-        C2D_SceneBegin(ctx.bottomScreen);
+        ctx.beginBottomScene();
         Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick), Ui::rgba(15, 11, 26), Ui::rgba(8, 6, 16), ctx.clrPrimary, 0.01f);
-        drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 120.0f, 0.38f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_LOADING_MAP), 0.25f);
+        drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 120.0f, 0.40f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_LOADING_MAP), 290.0f, 0.25f);
         C3D_FrameEnd(0);
 
         std::string osuFileToLoad = ctx.findLocalMapFile(ctx.multiMgr.activeBeatmap.folderPath, ctx.multiMgr.activeBeatmap.osuFilename);
@@ -206,7 +207,7 @@ void runMultiSyncScreen(AppContext& ctx) {
         C3D_RenderTarget* curTop = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
         float eyeSign = ctx.stereoActive ? ((eye == 0) ? 1.0f : -1.0f) : 0.0f;
         C2D_TargetClear(curTop, ctx.clrBgDark);
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
         auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
         float dBg = depthShift(-3.0f);
@@ -220,14 +221,14 @@ void runMultiSyncScreen(AppContext& ctx) {
 
         // Cabecera lazer
         Ui::slantRectGrad(8.0f + dPan, 4.0f, 85.0f, 20.0f, -4.0f, 0.20f, Ui::rgba(255, 42, 133), Ui::rgba(215, 25, 105));
-        drawCenteredTextWithShadow(ctx.textBuf, 50.0f + dPan, 14.0f, 0.35f, ctx.clrWhite, "Circl3DS", 0.22f);
-        drawTextWithShadow(ctx.textBuf, 102.0f + dPan, 8.0f, 0.40f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_TITLE), 0.22f);
+        drawCenteredTextWithShadowFit(ctx.textBuf, 50.5f + dPan, 14.0f, 0.36f, ctx.clrWhite, "Circl3DS", 76.0f, 0.22f);
+        drawTextWithShadowFit(ctx.textBuf, 102.0f + dPan, 7.0f, 0.40f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_TITLE), 184.0f, 0.22f);
 
         char syncHeader[48];
         std::snprintf(syncHeader, sizeof(syncHeader), LOC(STR_MULTI_SYNC_READY_FMT), ctx.multiMgr.getLoadedPlayerCount(), ctx.multiMgr.getActivePlayerCount());
-        Ui::pill(296.0f + dPan, 5.0f, 96.0f, 18.0f, 0.22f, Ui::rgba(20, 34, 58, 240));
-        drawRectOutline(296.0f + dPan, 5.0f, 96.0f, 18.0f, 1.0f, Ui::rgba(0, 229, 255), 0.24f);
-        drawCenteredText(ctx.textBuf, 344.0f + dPan, 14.0f, 0.31f, Ui::rgba(0, 229, 255), syncHeader, 0.25f);
+        Ui::pill(294.0f + dPan, 5.0f, 98.0f, 18.0f, 0.22f, Ui::rgba(20, 34, 58, 240));
+        drawRectOutline(294.0f + dPan, 5.0f, 98.0f, 18.0f, 1.0f, Ui::rgba(0, 229, 255), 0.24f);
+        drawCenteredTextFit(ctx.textBuf, 343.0f + dPan, 14.0f, 0.34f, Ui::rgba(0, 229, 255), syncHeader, 88.0f, 0.25f);
 
         // 4 Ranuras horizontales de jugadores sincronizándose (estilo lobby actual)
         for (int s = 0; s < MULTI_MAX_PLAYERS; ++s) {
@@ -244,64 +245,63 @@ void runMultiSyncScreen(AppContext& ctx) {
                 Ui::panel(sx, sy, sw, sh, 0.20f, Ui::rgba(18, 22, 38, 240), accentClr);
                 drawRectOutline(sx, sy, sw, sh, 1.2f, accentClr, 0.22f);
 
-                drawTextWithShadow(ctx.textBuf, sx + 12.0f, sy + 4.0f, 0.42f, ctx.clrWhite, p.name, 0.25f);
+                drawTextWithShadowFit(ctx.textBuf, sx + 12.0f, sy + 4.0f, 0.42f, ctx.clrWhite, p.name, 94.0f, 0.25f);
 
                 if (p.isHost) {
-                    Ui::pill(sx + 104.0f, sy + 5.0f, 38.0f, 14.0f, 0.26f, Ui::rgba(255, 209, 102));
-                    drawCenteredText(ctx.textBuf, sx + 123.0f, sy + 12.0f, 0.28f, Ui::rgba(0, 0, 0, 240), LOC(STR_CARD_HOST), 0.30f);
+                    Ui::pill(sx + 110.0f, sy + 5.0f, 44.0f, 15.0f, 0.26f, Ui::rgba(255, 209, 102));
+                    drawCenteredTextFit(ctx.textBuf, sx + 132.0f, sy + 12.5f, 0.34f, Ui::rgba(0, 0, 0, 240), LOC(STR_CARD_HOST), 38.0f, 0.30f);
                 } else if (p.isLocal) {
-                    Ui::pill(sx + 104.0f, sy + 5.0f, 28.0f, 14.0f, 0.26f, Ui::rgba(0, 229, 255));
-                    drawCenteredText(ctx.textBuf, sx + 118.0f, sy + 12.0f, 0.28f, Ui::rgba(0, 0, 0, 240), LOC(STR_MULTI_YOU), 0.30f);
+                    Ui::pill(sx + 110.0f, sy + 5.0f, 36.0f, 15.0f, 0.26f, Ui::rgba(0, 229, 255));
+                    drawCenteredTextFit(ctx.textBuf, sx + 128.0f, sy + 12.5f, 0.34f, Ui::rgba(0, 0, 0, 240), LOC(STR_MULTI_YOU), 30.0f, 0.30f);
                 }
 
                 char pInfo[48];
                 std::snprintf(pInfo, sizeof(pInfo), "Ping: %ums", p.pingMs);
-                drawText(ctx.textBuf, sx + 12.0f, sy + 21.0f, 0.28f, Ui::rgba(148, 163, 184), pInfo, 0.25f);
+                drawTextFit(ctx.textBuf, sx + 12.0f, sy + 21.0f, 0.34f, Ui::rgba(148, 163, 184), pInfo, 180.0f, 0.25f);
 
-                Ui::pill(sx + sw - 120.0f, sy + 9.0f, 108.0f, 20.0f, 0.26f, isLoaded ? Ui::rgba(16, 50, 35) : Ui::rgba(45, 34, 20));
-                drawRectOutline(sx + sw - 120.0f, sy + 9.0f, 108.0f, 20.0f, 1.0f, accentClr, 0.28f);
-                drawCenteredText(ctx.textBuf, sx + sw - 66.0f, sy + 19.0f, 0.29f, accentClr,
-                    isLoaded ? LOC(STR_MULTI_SYNC_RES_READY) : LOC(STR_MULTI_SYNC_LOADING_MAP), 0.30f);
+                Ui::pill(sx + sw - 124.0f, sy + 9.0f, 112.0f, 20.0f, 0.26f, isLoaded ? Ui::rgba(16, 50, 35) : Ui::rgba(45, 34, 20));
+                drawRectOutline(sx + sw - 124.0f, sy + 9.0f, 112.0f, 20.0f, 1.0f, accentClr, 0.28f);
+                drawCenteredTextFit(ctx.textBuf, sx + sw - 68.0f, sy + 19.0f, 0.34f, accentClr,
+                    isLoaded ? LOC(STR_MULTI_SYNC_RES_READY) : LOC(STR_MULTI_SYNC_LOADING_MAP), 102.0f, 0.30f);
             } else {
                 Ui::panel(sx, sy, sw, sh, 0.18f, Ui::rgba(15, 12, 24, 180));
                 drawRectOutline(sx, sy, sw, sh, 1.0f, Ui::rgba(35, 30, 50), 0.20f);
-                drawCenteredText(ctx.textBuf, sx + sw * 0.5f, sy + 19.0f, 0.34f, Ui::rgba(90, 85, 115), LOC(STR_MULTI_EMPTY_SLOT), 0.25f);
+                drawCenteredTextFit(ctx.textBuf, sx + sw * 0.5f, sy + 19.0f, 0.36f, Ui::rgba(90, 85, 115), LOC(STR_MULTI_EMPTY_SLOT), sw - 20.0f, 0.25f);
             }
         }
 
         // Pie de pantalla superior
         Ui::gradV(0.0f, 214.0f, 400.0f, 26.0f, 0.30f, Ui::rgba(14, 11, 26, 120), Ui::rgba(14, 11, 26, 250));
-        drawCenteredTextWithShadow(ctx.textBuf, 200.0f + dPan, 222.0f, 0.33f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_FOOTER), 0.32f);
-        drawRightAlignedText(ctx.textBuf, 392.0f + dPan, 222.0f, 0.28f, Ui::rgba(135, 130, 165), "400x240", 0.32f);
+        drawCenteredTextWithShadowFit(ctx.textBuf, 200.0f + dPan, 227.0f, 0.36f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_FOOTER), 380.0f, 0.32f);
 
         Ui::drawTransition(400.0f, 240.0f, ctx.screenFade, ctx.clrPrimary);
     }
 
     // PANTALLA INFERIOR TÁCTIL (320x240)
     C2D_TargetClear(ctx.bottomScreen, ctx.clrBgDark);
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
     Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick), Ui::rgba(15, 11, 26), Ui::rgba(8, 6, 16), ctx.clrPrimary, 0.01f);
 
-    drawTextWithShadow(ctx.textBuf, 12.0f, 8.0f, 0.40f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_CLOCKS), 0.20f);
+    drawTextWithShadowFit(ctx.textBuf, 12.0f, 7.0f, 0.40f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_CLOCKS), 296.0f, 0.20f);
 
     // Tarjeta del mapa en preparación
     Ui::panel(10.0f, 32.0f, 300.0f, 150.0f, 0.20f, Ui::rgba(13, 17, 31, 255), Ui::rgba(0, 229, 255));
-    drawTextWithShadow(ctx.textBuf, 20.0f, 40.0f, 0.30f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_MAP_IN_PLAY), 0.25f);
-    drawTextWithShadow(ctx.textBuf, 20.0f, 58.0f, 0.48f, ctx.clrWhite, truncateString(ctx.multiMgr.activeBeatmap.title, 22).c_str(), 0.25f);
-    drawText(ctx.textBuf, 20.0f, 80.0f, 0.34f, Ui::rgba(148, 163, 184), truncateString(ctx.multiMgr.activeBeatmap.artist, 26).c_str(), 0.25f);
+    drawTextWithShadowFit(ctx.textBuf, 20.0f, 40.0f, 0.34f, Ui::rgba(0, 229, 255), LOC(STR_MULTI_SYNC_MAP_IN_PLAY), 280.0f, 0.25f);
+    drawTextWithShadowFit(ctx.textBuf, 20.0f, 58.0f, 0.48f, ctx.clrWhite, ctx.multiMgr.activeBeatmap.title.c_str(), 280.0f, 0.25f);
+    drawTextFit(ctx.textBuf, 20.0f, 82.0f, 0.36f, Ui::rgba(148, 163, 184), ctx.multiMgr.activeBeatmap.artist.c_str(), 280.0f, 0.25f);
 
-    char vBuf[64];
+    char vBuf[96];
     std::snprintf(vBuf, sizeof(vBuf), LOC(STR_MULTI_DIFF_STARS_FMT), ctx.multiMgr.activeBeatmap.version.c_str(), ctx.multiMgr.activeBeatmap.starRating);
-    drawTextWithShadow(ctx.textBuf, 20.0f, 100.0f, 0.34f, Ui::rgba(255, 209, 102), vBuf, 0.25f);
+    drawTextWithShadowFit(ctx.textBuf, 20.0f, 102.0f, 0.36f, Ui::rgba(255, 209, 102), vBuf, 280.0f, 0.25f);
 
     float pulse = 0.5f + 0.5f * std::sin(ctx.animTick * 0.12f);
     Ui::pill(20.0f, 130.0f, 280.0f, 36.0f, 0.22f, Ui::rgba(20, 25, 45));
     drawRectOutline(20.0f, 130.0f, 280.0f, 36.0f, 1.2f, Ui::rgba(0, 229, 255), 0.24f);
-    drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 148.0f, 0.38f, Ui::lerpColor(Ui::rgba(0, 229, 255), ctx.clrWhite, pulse), LOC(STR_MULTI_SYNC_AUDIO_LEADIN), 0.26f);
+    drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 148.0f, 0.38f, Ui::lerpColor(Ui::rgba(0, 229, 255), ctx.clrWhite, pulse), LOC(STR_MULTI_SYNC_AUDIO_LEADIN), 264.0f, 0.26f);
 
     // Botón de cancelación
     Ui::button(10.0f, 194.0f, 300.0f, 38.0f, 0.20f, Ui::rgba(35, 18, 26), Ui::rgba(235, 45, 65), false);
-    drawCenteredTextWithShadow(ctx.textBuf, 160.0f, 213.0f, 0.38f, ctx.clrWhite, LOC(STR_MULTI_SYNC_CANCEL_BTN), 0.25f);
+    drawCenteredTextWithShadowFit(ctx.textBuf, 160.0f, 213.0f, 0.38f, ctx.clrWhite, LOC(STR_MULTI_SYNC_CANCEL_BTN), 282.0f, 0.25f);
 
     C3D_FrameEnd(0);
 }

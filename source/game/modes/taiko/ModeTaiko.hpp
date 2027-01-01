@@ -100,8 +100,6 @@ private:
     static void drawJapaneseCloud(float cx, float cy, float scale, u32 bodyClr, u32 borderClr, float z = 0.11f);
     static void drawFestivalDancer(float cx, float baseY, float bounce, int variant, float z = 0.12f);
     static void drawKomaTop(float cx, float cy, float scale, float rot, float z = 0.115f);
-    static void drawCenteredText(C2D_TextBuf buf, float cx, float cy, float scale, u32 color, const char* str, float z = 0.85f);
-    static void drawRightAlignedText(C2D_TextBuf buf, float rx, float cy, float scale, u32 color, const char* str, float z = 0.85f);
     static void drawTaikoJudgementBadge(float cx, float cy, int judgement, float timer, C2D_TextBuf textBuf, float z = 0.45f);
     static void drawSakuraPetal(float cx, float cy, float angle, float z = 0.26f);
     static void drawBachi(float handleX, float handleY, float tipX, float tipY, float hitIntensity, bool isDonHit, float z = 0.225f);

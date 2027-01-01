@@ -194,7 +194,7 @@ void runResultsScreen(AppContext& ctx) {
         auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
         C2D_TargetClear(curTop, Ui::rgba(12, 8, 24));
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
 
         float dBg    = depthShift(-3.5f);
         float dGrade = depthShift(3.5f);
@@ -303,15 +303,15 @@ void runResultsScreen(AppContext& ctx) {
         float midY = pY + 58.0f;
         Ui::slantRect(pX + 8.0f, midY, 112.0f, 34.0f, -4.0f, 0.27f, Ui::rgba(22, 16, 38, 185));
         Ui::slantRect(pX + 8.0f, midY, 3.5f, 34.0f, -4.0f, 0.28f, lazerCyan);
-        drawText(ctx.textBuf, pX + 16.0f, midY + 3.0f, 0.29f, Ui::rgba(180, 190, 215), LOC(STR_ACCURACY), 0.30f);
+        drawTextFit(ctx.textBuf, pX + 16.0f, midY + 2.0f, 0.35f, Ui::rgba(180, 190, 215), LOC(STR_ACCURACY), 92.0f, 0.30f);
         std::snprintf(buf, sizeof(buf), "%.2f%%", acc);
-        drawTextWithShadow(ctx.textBuf, pX + 16.0f, midY + 15.0f, 0.42f, lazerCyan, buf, 0.31f);
+        drawTextWithShadowFit(ctx.textBuf, pX + 16.0f, midY + 15.0f, 0.42f, lazerCyan, buf, 92.0f, 0.31f);
 
         Ui::slantRect(pX + 126.0f, midY, 112.0f, 34.0f, -4.0f, 0.27f, Ui::rgba(22, 16, 38, 185));
         Ui::slantRect(pX + 126.0f, midY, 3.5f, 34.0f, -4.0f, 0.28f, Ui::rgba(46, 213, 115));
-        drawText(ctx.textBuf, pX + 134.0f, midY + 3.0f, 0.29f, Ui::rgba(180, 190, 215), LOC(STR_MAX_COMBO), 0.30f);
+        drawTextFit(ctx.textBuf, pX + 134.0f, midY + 2.0f, 0.35f, Ui::rgba(180, 190, 215), LOC(STR_MAX_COMBO), 92.0f, 0.30f);
         std::snprintf(buf, sizeof(buf), "%dx / %dx", ctx.maxCombo, std::max(ctx.maxCombo, ctx.beatmap.maxPossibleCombo));
-        drawTextWithShadow(ctx.textBuf, pX + 134.0f, midY + 15.0f, 0.38f, Ui::rgba(46, 213, 115), buf, 0.31f);
+        drawTextWithShadowFit(ctx.textBuf, pX + 134.0f, midY + 15.0f, 0.38f, Ui::rgba(46, 213, 115), buf, 92.0f, 0.31f);
 
         // Cuadrícula de 4 contadores inclinados (300 / 100 / 50 / MISS)
         const char* hitLbl[4] = { "300", "100", "50", "MISS" };
@@ -366,7 +366,7 @@ void runResultsScreen(AppContext& ctx) {
     // PANTALLA INFERIOR (320x240): GAME OVER Ó RESULTADOS ESTILO OSU!LAZER
     // =========================================================================
     C2D_TargetClear(ctx.bottomScreen, Ui::rgba(10, 7, 20));
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
     Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick),
                  ctx.stageFailed ? Ui::rgba(28, 10, 22) : Ui::rgba(22, 14, 38),
                  Ui::rgba(10, 7, 18), gradeClr, 0.01f);
@@ -421,13 +421,13 @@ void runResultsScreen(AppContext& ctx) {
         // Interruptor inclinado GRAFICA | RECORDS en la esquina superior derecha
         Ui::slantRect(188.0f, 10.0f, 58.0f, 24.0f, -4.0f, 0.20f,
                       (resultsBottomTab == 0) ? lazerPink : Ui::rgba(28, 22, 46, 200));
-        drawCenteredText(ctx.textBuf, 217.0f, 22.0f, 0.31f,
-                         (resultsBottomTab == 0) ? ctx.clrWhite : Ui::rgba(180, 185, 210), LOC(STR_RESULTS_GRAPH_TAB), 0.24f);
+        drawCenteredTextFit(ctx.textBuf, 217.0f, 22.0f, 0.36f,
+                            (resultsBottomTab == 0) ? ctx.clrWhite : Ui::rgba(180, 185, 210), LOC(STR_RESULTS_GRAPH_TAB), 50.0f, 0.24f);
 
         Ui::slantRect(248.0f, 10.0f, 58.0f, 24.0f, -4.0f, 0.20f,
                       (resultsBottomTab == 1) ? lazerGold : Ui::rgba(28, 22, 46, 200));
-        drawCenteredText(ctx.textBuf, 277.0f, 22.0f, 0.31f,
-                         (resultsBottomTab == 1) ? Ui::rgba(18, 12, 28) : Ui::rgba(180, 185, 210), LOC(STR_RESULTS_SCORES_TAB), 0.24f);
+        drawCenteredTextFit(ctx.textBuf, 277.0f, 22.0f, 0.36f,
+                            (resultsBottomTab == 1) ? Ui::rgba(18, 12, 28) : Ui::rgba(180, 185, 210), LOC(STR_RESULTS_SCORES_TAB), 50.0f, 0.24f);
 
         // 2. Panel Central Translúcido (y = 44..186)
         Ui::panel(8.0f, 44.0f, 304.0f, 142.0f, 0.18f, Ui::rgba(16, 11, 28, 175),
@@ -435,10 +435,10 @@ void runResultsScreen(AppContext& ctx) {
 
         if (resultsBottomTab == 0) {
             // VISTA 0: Curva de Esfuerzo (Strain Graph) + Banner de Récord / Resumen
-            drawText(ctx.textBuf, 16.0f, 49.0f, 0.32f, lazerCyan, LOC(STR_RESULTS_PERFORMANCE_TITLE), 0.22f);
-            drawText(ctx.textBuf, 188.0f, 50.0f, 0.29f, Ui::rgba(46, 213, 115), "o 100", 0.22f);
-            drawText(ctx.textBuf, 228.0f, 50.0f, 0.29f, lazerGold, "o 50", 0.22f);
-            drawText(ctx.textBuf, 264.0f, 50.0f, 0.29f, lazerRed, "x Miss", 0.22f);
+            drawTextFit(ctx.textBuf, 16.0f, 48.0f, 0.36f, lazerCyan, LOC(STR_RESULTS_PERFORMANCE_TITLE), 156.0f, 0.22f);
+            drawTextFit(ctx.textBuf, 176.0f, 49.0f, 0.35f, Ui::rgba(46, 213, 115), "o 100", 42.0f, 0.22f);
+            drawTextFit(ctx.textBuf, 220.0f, 49.0f, 0.35f, lazerGold, "o 50", 38.0f, 0.22f);
+            drawTextFit(ctx.textBuf, 260.0f, 49.0f, 0.35f, lazerRed, "x Miss", 46.0f, 0.22f);
 
             float graphX = 14.0f, graphY = 66.0f, graphW = 292.0f, graphH = 74.0f;
             int firstT = ctx.beatmap.firstObjectTime;
@@ -500,8 +500,8 @@ void runResultsScreen(AppContext& ctx) {
 
                     bool hasRep = (s < 3) && ReplayManager::hasTopReplay(ctx.beatmap.filePath, currentPlayMode, static_cast<int>(s + 1));
                     if (hasRep) {
-                        Ui::slantRect(242.0f, ry + 2.5f, 60.0f, 18.0f, -3.0f, 0.24f, lazerCyan);
-                        drawCenteredText(ctx.textBuf, 272.0f, ry + 11.0f, 0.28f, Ui::rgba(14, 10, 24), "▶ REPLAY", 0.26f);
+                        Ui::slantRect(240.0f, ry + 2.5f, 62.0f, 18.0f, -3.0f, 0.24f, lazerCyan);
+                        drawCenteredTextFit(ctx.textBuf, 271.0f, ry + 11.5f, 0.35f, Ui::rgba(14, 10, 24), "▶ REPLAY", 54.0f, 0.26f);
                     } else {
                         std::snprintf(buf, sizeof(buf), "%.0fpp", r.bestPP);
                         drawTextWithShadow(ctx.textBuf, 262.0f, ry + 4.5f, 0.32f, lazerPink, buf, 0.25f);

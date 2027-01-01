@@ -43,14 +43,14 @@ void runSettingsScreen(AppContext& ctx) {
     // Tab 2 (AUDIO):    8=Vol Música, 9=Vol Efectos, 10=Offset Audio, 26=Calibrador Rítmico, 11=Hitsounds Mapa, 27=Música en Menú
     // Tab 3 (JUEGO):    12=Modo Principal, 22=Idioma, 14=Sliders Serpiente, 15=Combo Bursts, 20=Mostrar 300s, 21=Descargas Multi
     // Tab 4 (VISUAL):   13=Skin Activo, 17=Tamaño Cursor, 18=Oscurecer Fondo, 29=Contador FPS, 28=Marco Playfield, 19=Videos Fondo, 16=Fondo Taiko
-    const int tabItems[5][7] = {
-        { 0, 23, 24, 1, 2, 3, -1 },
-        { 4, 5, 6, 7, 25, -1, -1 },
-        { 8, 9, 10, 26, 11, 27, -1 },
-        { 12, 22, 14, 15, 20, 21, -1 },
-        { 13, 17, 18, 29, 28, 19, 16 }
+    const int tabItems[5][8] = {
+        { 0, 30, 23, 24, 1, 2, 3, -1 },
+        { 4, 5, 6, 7, 25, -1, -1, -1 },
+        { 8, 9, 10, 26, 11, 27, -1, -1 },
+        { 12, 22, 14, 15, 20, 21, 32, 33 },
+        { 13, 17, 18, 29, 31, 28, 19, 16 }
     };
-    const int tabItemCounts[5] = { 6, 5, 6, 6, 7 };
+    const int tabItemCounts[5] = { 7, 5, 6, 8, 8 };
 
     auto getTabForOption = [&](int opt) -> int {
         for (int t = 0; t < 5; ++t) {
@@ -74,8 +74,8 @@ void runSettingsScreen(AppContext& ctx) {
     auto getViewportMetrics = [&](int tab, float& outTop, float& outBottom, float& outCardH, float& outStep, float& outMaxScroll) {
         outTop = (tab == 1) ? 55.0f : 32.0f;
         outBottom = 198.0f;
-        outCardH = 38.0f;
-        outStep = 43.0f;
+        outCardH = 42.0f;
+        outStep = 46.0f;
         int cnt = tabItemCounts[tab];
         float contentH = (cnt > 0) ? ((cnt - 1) * outStep + outCardH + 6.0f) : 0.0f;
         float viewH = outBottom - outTop;
@@ -138,8 +138,8 @@ void runSettingsScreen(AppContext& ctx) {
             ctx.audio.playHitSound(2);
         }
         int scaleStep = 0;
-        if (ctx.kDown & (KEY_DLEFT | KEY_DDOWN | KEY_L)) scaleStep = -1;
-        if (ctx.kDown & (KEY_DRIGHT | KEY_DUP | KEY_R))  scaleStep = +1;
+        if (ctx.kNavDown & (KEY_DLEFT | KEY_DDOWN | KEY_L)) scaleStep = -1;
+        if (ctx.kNavDown & (KEY_DRIGHT | KEY_DUP | KEY_R))  scaleStep = +1;
         if (scaleStep != 0) {
             ctx.settings.tabletScale += scaleStep * 0.05f;
             ctx.settings.clampValues();
@@ -350,6 +350,10 @@ void runSettingsScreen(AppContext& ctx) {
                         ctx.settings.playOnBottomScreen = !ctx.settings.playOnBottomScreen;
                         ctx.audio.playHitSound(2);
                         break;
+                    case 30: // Orientación de pantalla (0° / 180°)
+                        ctx.settings.flipScreen = !ctx.settings.flipScreen;
+                        ctx.audio.playHitSound(2);
+                        break;
                     case 23: // Función del Stylus (Apuntar+Golpear vs Solo Apuntar)
                         ctx.settings.tapWithStylus = !ctx.settings.tapWithStylus;
                         ctx.audio.playHitSound(2);
@@ -463,6 +467,50 @@ void runSettingsScreen(AppContext& ctx) {
                         ctx.multiMgr.enableBgDownload = (ctx.settings.multiDlOption != 0);
                         ctx.audio.playHitSound(0);
                         break;
+                    case 32: // Servidor Relay Online (Host / IP)
+                        if (isActivate || stepDir != 0) {
+                            std::string hostVal = ctx.settings.onlineServerHost;
+                            if (ctx.editTextWithSwkbd(hostVal, 63, "IP / Host (:Port)", SWKBD_TYPE_WESTERN)) {
+                                size_t colonPos = hostVal.rfind(':');
+                                if (colonPos != std::string::npos && hostVal.find(':') == colonPos) {
+                                    std::string hPart = Beatmap::trim(hostVal.substr(0, colonPos));
+                                    std::string pPart = Beatmap::trim(hostVal.substr(colonPos + 1));
+                                    char* endP = nullptr;
+                                    long parsedPort = std::strtol(pPart.c_str(), &endP, 10);
+                                    if (!hPart.empty()) ctx.settings.onlineServerHost = hPart;
+                                    if (endP != pPart.c_str() && *endP == '\0' && parsedPort >= 1 && parsedPort <= 65535) {
+                                        ctx.settings.onlineServerPort = static_cast<uint16_t>(parsedPort);
+                                    }
+                                } else if (!hostVal.empty()) {
+                                    ctx.settings.onlineServerHost = hostVal;
+                                }
+                                ctx.settings.clampValues();
+                                ctx.multiMgr.setOnlineServer(ctx.settings.onlineServerHost, ctx.settings.onlineServerPort);
+                                ctx.audio.playHitSound(2);
+                            }
+                        }
+                        break;
+                    case 33: // Puerto Relay Online
+                        if (stepDir != 0) {
+                            int p = static_cast<int>(ctx.settings.onlineServerPort) + stepDir;
+                            if (p < 1) p = 65535;
+                            if (p > 65535) p = 1;
+                            ctx.settings.onlineServerPort = static_cast<uint16_t>(p);
+                            ctx.multiMgr.setOnlineServer(ctx.settings.onlineServerHost, ctx.settings.onlineServerPort);
+                            ctx.audio.playHitSound(0);
+                        } else if (isActivate) {
+                            std::string portVal = std::to_string(ctx.settings.onlineServerPort);
+                            if (ctx.editTextWithSwkbd(portVal, 5, "1-65535", SWKBD_TYPE_NUMPAD)) {
+                                char* endP = nullptr;
+                                long parsedPort = std::strtol(portVal.c_str(), &endP, 10);
+                                if (endP != portVal.c_str() && *endP == '\0' && parsedPort >= 1 && parsedPort <= 65535) {
+                                    ctx.settings.onlineServerPort = static_cast<uint16_t>(parsedPort);
+                                    ctx.multiMgr.setOnlineServer(ctx.settings.onlineServerHost, ctx.settings.onlineServerPort);
+                                    ctx.audio.playHitSound(2);
+                                }
+                            }
+                        }
+                        break;
                     case 13: // Skin Activo
                         ctx.settings.skinIndex = (ctx.settings.skinIndex + (stepDir != 0 ? stepDir : 1) + numSkins) % numSkins;
                         ctx.applyActiveSkinAudio();
@@ -478,6 +526,11 @@ void runSettingsScreen(AppContext& ctx) {
                         break;
                     case 29: // Contador de FPS estilo osu!
                         ctx.settings.showFps = !ctx.settings.showFps;
+                        ctx.audio.playHitSound(0);
+                        break;
+                    case 31: // Tamaño / Escala de Texto
+                        ctx.settings.fontScaleMode = (ctx.settings.fontScaleMode + (stepDir != 0 ? stepDir : 1) + 3) % 3;
+                        setGlobalFontScaleMode(ctx.settings.fontScaleMode);
                         ctx.audio.playHitSound(0);
                         break;
                     case 28: // Marco del Área de Juego (Safe Area Border)
@@ -501,13 +554,13 @@ void runSettingsScreen(AppContext& ctx) {
             int count = tabItemCounts[activeTab];
             int curIdx = getRowInTab(activeTab, ctx.settingsOption);
 
-            if (ctx.kDown & KEY_DUP) {
+            if (ctx.kNavDown & KEY_DUP) {
                 curIdx = (curIdx - 1 + count) % count;
                 ctx.settingsOption = tabItems[activeTab][curIdx];
                 ensureSelectedVisible(activeTab, ctx.settingsOption);
                 ctx.audio.playHitSound(0);
             }
-            if (ctx.kDown & KEY_DDOWN) {
+            if (ctx.kNavDown & KEY_DDOWN) {
                 curIdx = (curIdx + 1) % count;
                 ctx.settingsOption = tabItems[activeTab][curIdx];
                 ensureSelectedVisible(activeTab, ctx.settingsOption);
@@ -515,8 +568,8 @@ void runSettingsScreen(AppContext& ctx) {
             }
 
             int stepDir = 0;
-            if (ctx.kDown & KEY_DLEFT)  stepDir = -1;
-            if (ctx.kDown & KEY_DRIGHT) stepDir = +1;
+            if (ctx.kNavDown & KEY_DLEFT)  stepDir = -1;
+            if (ctx.kNavDown & KEY_DRIGHT) stepDir = +1;
             if (stepDir != 0) {
                 applyOptionStep(ctx.settingsOption, stepDir, false);
             }
@@ -887,6 +940,37 @@ void runSettingsScreen(AppContext& ctx) {
                 outDetail1 = LOC(STR_SET_SHOW_FPS_DET1);
                 outDetail2 = LOC(STR_SET_SHOW_FPS_DET2);
                 break;
+            case 30:
+                outTitle = LOC(STR_SET_ORIENTATION);
+                outSub   = LOC(STR_SET_ORIENTATION_DESC);
+                outVal   = ctx.settings.flipScreen ? LOC(STR_ORIENT_FLIPPED) : LOC(STR_ORIENT_NORMAL);
+                outDetail1 = LOC(STR_SET_ORIENTATION_DESC);
+                outDetail2 = esp ? "A/B/X/Y siguen físicos para tocar cómodo." : "A/B/X/Y stay physical for comfy tapping.";
+                break;
+            case 31:
+                outTitle = LOC(STR_SET_FONT_SCALE);
+                outSub   = LOC(STR_SET_FONT_SCALE_DESC);
+                outVal   = (ctx.settings.fontScaleMode == 0) ? LOC(STR_FONT_COMPACT)
+                         : (ctx.settings.fontScaleMode == 2) ? LOC(STR_FONT_LARGE)
+                                                             : LOC(STR_FONT_NORMAL);
+                outDetail1 = LOC(STR_SET_FONT_SCALE_DESC);
+                outDetail2 = esp ? "Ajusta nitidez y legibilidad del texto." : "Adjusts UI text legibility and sizing.";
+                break;
+            case 32:
+                outTitle = LOC(STR_SET_ONLINE_HOST);
+                outSub   = LOC(STR_SET_ONLINE_HOST_DESC);
+                outVal   = ctx.settings.onlineServerHost;
+                outDetail1 = LOC(STR_SET_ONLINE_HOST_DESC);
+                outDetail2 = esp ? "Acepta formato host o host:puerto." : "Supports host or host:port format.";
+                break;
+            case 33:
+                outTitle = LOC(STR_SET_ONLINE_PORT);
+                std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(ctx.settings.onlineServerPort));
+                outSub   = LOC(STR_SET_ONLINE_PORT_DESC);
+                outVal   = buf;
+                outDetail1 = LOC(STR_SET_ONLINE_PORT_DESC);
+                outDetail2 = esp ? "Izq/Der ±1 o pulsa A para editar." : "Left/Right ±1 or press A to edit.";
+                break;
             case 28:
                 outTitle = esp ? "Marco del Área de Juego" : "Playfield Safe Border";
                 outSub   = esp ? "Muestra el borde guía del área 512x384" : "Draws the 512x384 playfield boundary box";
@@ -925,7 +1009,7 @@ void runSettingsScreen(AppContext& ctx) {
         C3D_RenderTarget* curTop = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
         float eyeSign = ctx.stereoActive ? ((eye == 0) ? 1.0f : -1.0f) : 0.0f;
         C2D_TargetClear(curTop, ctx.clrBgDark);
-        C2D_SceneBegin(curTop);
+        ctx.beginTopScene(curTop);
         auto depthShift = [&](float px) { return eyeSign * ctx.slider3D * px; };
 
         float dBg = depthShift(-3.0f);
@@ -1101,9 +1185,9 @@ void runSettingsScreen(AppContext& ctx) {
                 Ui::panel(topMiniX, topMiniY, topMiniW, topMiniH, 0.17f,
                     notesOnTop ? Ui::rgba(38, 20, 56, 245) : Ui::rgba(18, 16, 30, 235),
                     notesOnTop ? Ui::rgba(255, 65, 155) : Ui::rgba(75, 70, 105));
-                drawCenteredTextWithShadow(ctx.textBuf, topMiniX + topMiniW * 0.5f, topMiniY + 6.0f, 0.29f,
+                drawCenteredTextWithShadowFit(ctx.textBuf, topMiniX + topMiniW * 0.5f, topMiniY + 10.0f, 0.35f,
                     notesOnTop ? Ui::rgba(255, 120, 190) : Ui::rgba(170, 165, 200),
-                    notesOnTop ? (esp ? "SUPERIOR: NOTAS AQUÍ" : "TOP: NOTES HERE") : (esp ? "SUPERIOR: ESTADÍSTICAS" : "TOP: HUD & STATS"), 0.20f);
+                    notesOnTop ? (esp ? "SUPERIOR: NOTAS AQUÍ" : "TOP: NOTES HERE") : (esp ? "SUPERIOR: ESTADÍSTICAS" : "TOP: HUD & STATS"), topMiniW - 10.0f, 0.20f);
                 if (notesOnTop) {
                     C2D_DrawCircleSolid(topMiniX + 46.0f, topMiniY + 34.0f, 0.20f, 10.0f, Ui::rgba(255, 65, 150));
                     drawRing(topMiniX + 46.0f, topMiniY + 34.0f, 10.0f, 1.5f, ctx.clrWhite, 16, 0.21f);
@@ -1111,8 +1195,8 @@ void runSettingsScreen(AppContext& ctx) {
                     float curMiniY = topMiniY + 18.0f + (ctx.cursorOsuY / 384.0f) * (topMiniH - 24.0f);
                     C2D_DrawCircleSolid(curMiniX, curMiniY, 0.22f, 4.0f, ctx.clrCursor);
                 } else {
-                    drawCenteredText(ctx.textBuf, topMiniX + topMiniW * 0.5f, topMiniY + 28.0f, 0.30f, Ui::rgba(140, 215, 255),
-                        esp ? "Fondo + Precisión + Combo" : "BG + Accuracy + Combo", 0.20f);
+                    drawCenteredTextFit(ctx.textBuf, topMiniX + topMiniW * 0.5f, topMiniY + 32.0f, 0.35f, Ui::rgba(140, 215, 255),
+                        esp ? "Fondo + Precisión + Combo" : "BG + Accuracy + Combo", topMiniW - 10.0f, 0.20f);
                 }
 
                 // Mini Pantalla Inferior 3DS (con representación proporcional del área Tablet)
@@ -1122,8 +1206,8 @@ void runSettingsScreen(AppContext& ctx) {
                     !notesOnTop ? Ui::rgba(45, 235, 160) : Ui::rgba(165, 95, 255));
 
                 if (!notesOnTop) {
-                    drawCenteredTextWithShadow(ctx.textBuf, botMiniX + botMiniW * 0.5f, botMiniY + 6.0f, 0.29f, Ui::rgba(45, 235, 160),
-                        esp ? "INFERIOR: TOCA NOTAS 1:1" : "BOTTOM: DIRECT TOUCH 1:1", 0.20f);
+                    drawCenteredTextWithShadowFit(ctx.textBuf, botMiniX + botMiniW * 0.5f, botMiniY + 10.0f, 0.35f, Ui::rgba(45, 235, 160),
+                        esp ? "INFERIOR: TOCA NOTAS 1:1" : "BOTTOM: DIRECT TOUCH 1:1", botMiniW - 8.0f, 0.20f);
                     C2D_DrawCircleSolid(botMiniX + 52.0f, botMiniY + 36.0f, 0.20f, 11.0f, Ui::rgba(255, 65, 150));
                     drawRing(botMiniX + 52.0f, botMiniY + 36.0f, 11.0f, 1.5f, ctx.clrWhite, 16, 0.21f);
                 } else {
@@ -1133,14 +1217,15 @@ void runSettingsScreen(AppContext& ctx) {
                     float mRh = (rh / 240.0f) * botMiniH;
                     C2D_DrawRectSolid(mRx, mRy, 0.19f, mRw, mRh, Ui::rgba(255, 65, 150, 90));
                     drawRectOutline(mRx, mRy, mRw, mRh, 1.5f, Ui::rgba(255, 95, 175), 0.20f);
-                    drawCenteredTextWithShadow(ctx.textBuf, botMiniX + botMiniW * 0.5f, botMiniY + 6.0f, 0.28f, Ui::rgba(220, 190, 255),
-                        esp ? "ÁREA TABLET ACTIVA" : "ACTIVE TABLET AREA", 0.21f);
+                    drawCenteredTextWithShadowFit(ctx.textBuf, botMiniX + botMiniW * 0.5f, botMiniY + 10.0f, 0.35f, Ui::rgba(220, 190, 255),
+                        esp ? "ÁREA TABLET ACTIVA" : "ACTIVE TABLET AREA", botMiniW - 8.0f, 0.21f);
                 }
 
                 const char* modeBadgeStr = ctx.settings.playOnBottomScreen
                     ? (esp ? "TÁCTIL DIRECTO ABAJO" : "DIRECT TOUCH BOTTOM")
                     : (ctx.settings.tapWithStylus ? (esp ? "TABLET + TAP ARRIBA" : "TABLET + TAP TOP") : (esp ? "HÍBRIDO PC ARRIBA" : "PC HYBRID TOP"));
-                drawCenteredTextWithShadow(ctx.textBuf, panL_X + panW * 0.5f, panY + 154.0f, 0.32f, Ui::rgba(65, 220, 255), modeBadgeStr, 0.20f);
+                std::string badgeFull = ctx.settings.flipScreen ? (std::string(modeBadgeStr) + " (180°)") : std::string(modeBadgeStr);
+                drawCenteredTextWithShadowFit(ctx.textBuf, panL_X + panW * 0.5f, panY + 154.0f, 0.36f, Ui::rgba(65, 220, 255), badgeFull.c_str(), panW - 14.0f, 0.20f);
             } else if (activeTab == 2) {
                 drawTextWithShadow(ctx.textBuf, panL_X + 10.0f, panY + 7.0f, 0.33f, Ui::rgba(255, 85, 170),
                     esp ? "MONITOR DE AUDIO Y COMPÁS" : "AUDIO & TIMING MONITOR", 0.18f);
@@ -1227,35 +1312,35 @@ void runSettingsScreen(AppContext& ctx) {
             char idxBadge[32];
             std::snprintf(idxBadge, sizeof(idxBadge), "%d / %d", curRow, totRow);
 
-            drawTextWithShadow(ctx.textBuf, panR_X + 10.0f, panY + 7.0f, 0.32f, Ui::rgba(65, 205, 255),
-                esp ? "DETALLE DEL APARTADO" : "SETTING INSPECTOR", 0.18f);
-            drawRightAlignedText(ctx.textBuf, panR_X + panW - 10.0f, panY + 7.5f, 0.31f, Ui::rgba(255, 110, 185), idxBadge, 0.18f);
+            drawTextWithShadowFit(ctx.textBuf, panR_X + 10.0f, panY + 6.0f, 0.36f, Ui::rgba(65, 205, 255),
+                esp ? "DETALLE DEL APARTADO" : "SETTING INSPECTOR", panW - 52.0f, 0.18f);
+            drawRightAlignedText(ctx.textBuf, panR_X + panW - 10.0f, panY + 6.0f, 0.36f, Ui::rgba(255, 110, 185), idxBadge, 0.18f);
 
             Ui::panel(panR_X + 8.0f, panY + 24.0f, panW - 16.0f, 52.0f, 0.16f, Ui::rgba(24, 18, 44, 240), ctx.clrPrimary);
-            drawTextWithShadow(ctx.textBuf, panR_X + 15.0f, panY + 29.0f, 0.37f, ctx.clrWhite, truncateString(mTitle, 24).c_str(), 0.20f);
+            drawTextWithShadowFit(ctx.textBuf, panR_X + 15.0f, panY + 28.0f, 0.40f, ctx.clrWhite, mTitle.c_str(), panW - 30.0f, 0.20f);
             Ui::pill(panR_X + 14.0f, panY + 49.0f, panW - 28.0f, 20.0f, 0.19f, Ui::rgba(45, 32, 78, 245));
-            drawCenteredTextWithShadow(ctx.textBuf, panR_X + panW * 0.5f, panY + 59.0f, 0.35f, Ui::rgba(65, 235, 195), mVal.c_str(), 0.21f);
+            drawCenteredTextWithShadowFit(ctx.textBuf, panR_X + panW * 0.5f, panY + 59.0f, 0.38f, Ui::rgba(65, 235, 195), mVal.c_str(), panW - 36.0f, 0.21f);
 
             // Explicación clara dividida en líneas legibles
             auto drawWrapped = [&](float startY, const std::string& text, u32 clr) {
-                const size_t maxChars = 31;
+                const size_t maxChars = 29;
                 if (text.size() <= maxChars) {
-                    drawText(ctx.textBuf, panR_X + 10.0f, startY, 0.30f, clr, text.c_str(), 0.20f);
+                    drawTextFit(ctx.textBuf, panR_X + 10.0f, startY, 0.36f, clr, text.c_str(), panW - 20.0f, 0.20f);
                 } else {
                     size_t split = text.rfind(' ', maxChars);
                     if (split == std::string::npos) split = maxChars;
                     std::string l1 = text.substr(0, split);
                     std::string l2 = text.substr(split + (text[split] == ' ' ? 1 : 0));
-                    drawText(ctx.textBuf, panR_X + 10.0f, startY, 0.30f, clr, l1.c_str(), 0.20f);
-                    drawText(ctx.textBuf, panR_X + 10.0f, startY + 13.0f, 0.30f, clr, truncateString(l2, 33).c_str(), 0.20f);
+                    drawTextFit(ctx.textBuf, panR_X + 10.0f, startY, 0.36f, clr, l1.c_str(), panW - 20.0f, 0.20f);
+                    drawTextFit(ctx.textBuf, panR_X + 10.0f, startY + 15.0f, 0.36f, clr, truncateString(l2, 33).c_str(), panW - 20.0f, 0.20f);
                 }
             };
-            drawWrapped(panY + 84.0f, mDet1, Ui::rgba(225, 220, 245));
-            drawWrapped(panY + 116.0f, mDet2, Ui::rgba(155, 205, 245));
+            drawWrapped(panY + 82.0f, mDet1, Ui::rgba(225, 220, 245));
+            drawWrapped(panY + 114.0f, mDet2, Ui::rgba(155, 205, 245));
 
             Ui::panel(panR_X + 8.0f, panY + 145.0f, panW - 16.0f, 22.0f, 0.17f, Ui::rgba(10, 12, 22, 240), Ui::rgba(55, 48, 85));
-            drawCenteredText(ctx.textBuf, panR_X + panW * 0.5f, panY + 156.0f, 0.29f, Ui::rgba(180, 175, 210),
-                esp ? "Desliza la lista táctil o usa Arriba/Abajo" : "Scroll touch list or use D-Pad Up/Down", 0.20f);
+            drawCenteredTextFit(ctx.textBuf, panR_X + panW * 0.5f, panY + 156.0f, 0.35f, Ui::rgba(180, 175, 210),
+                esp ? "Desliza la lista táctil o usa Arriba/Abajo" : "Scroll touch list or use D-Pad Up/Down", panW - 24.0f, 0.20f);
         }
 
         // Modal de Calibración en Pantalla Superior si está activo
@@ -1304,7 +1389,7 @@ void runSettingsScreen(AppContext& ctx) {
     // PANTALLA INFERIOR (320x240) — MENÚ DESPLAZABLE POR SECCIÓN + EDITOR VISUAL
     // =========================================================================
     C2D_TargetClear(ctx.bottomScreen, ctx.clrTabletBg);
-    C2D_SceneBegin(ctx.bottomScreen);
+    ctx.beginBottomScene();
 
     Ui::backdrop(320.0f, 240.0f, static_cast<float>(ctx.animTick), Ui::rgba(20, 14, 36), Ui::rgba(10, 7, 18), ctx.clrPrimary, 0.01f);
 
@@ -1421,21 +1506,21 @@ void runSettingsScreen(AppContext& ctx) {
                     actTitle = t[row]; actHint = h[row]; mask = m[row];
                 }
 
-                drawTextWithShadow(ctx.textBuf, cx + 10.0f, cy + 6.0f, 0.36f, ctx.clrWhite, actTitle, 0.18f);
-                drawText(ctx.textBuf, cx + 10.0f, cy + 21.0f, 0.29f, Ui::rgba(165, 160, 195), actHint, 0.18f);
+                drawTextWithShadowFit(ctx.textBuf, cx + 10.0f, cy + 6.0f, 0.42f, ctx.clrWhite, actTitle, 156.0f, 0.18f);
+                drawTextFit(ctx.textBuf, cx + 10.0f, cy + 23.0f, 0.36f, Ui::rgba(165, 160, 195), actHint, 156.0f, 0.18f);
 
                 std::string kFmt = truncateString(GameSettings::formatKeyMask(mask), 14);
-                Ui::pill(cx + 172.0f, cy + 8.0f, 114.0f, 22.0f, 0.19f, Ui::rgba(85, 22, 58, 245));
-                drawRectOutline(cx + 172.0f, cy + 8.0f, 114.0f, 22.0f, 1.0f, Ui::rgba(255, 65, 150), 0.20f);
-                drawCenteredTextWithShadow(ctx.textBuf, cx + 229.0f, cy + 19.0f, 0.32f, Ui::rgba(255, 110, 185), kFmt.c_str(), 0.21f);
+                Ui::pill(cx + 172.0f, cy + 10.0f, 114.0f, 22.0f, 0.19f, Ui::rgba(85, 22, 58, 245));
+                drawRectOutline(cx + 172.0f, cy + 10.0f, 114.0f, 22.0f, 1.0f, Ui::rgba(255, 65, 150), 0.20f);
+                drawCenteredTextWithShadowFit(ctx.textBuf, cx + 229.0f, cy + 21.0f, 0.37f, Ui::rgba(255, 110, 185), kFmt.c_str(), 104.0f, 0.21f);
             } else {
                 std::string mTitle, mSub, mVal, mDet1, mDet2;
                 getOptionMeta(opt, mTitle, mSub, mVal, mDet1, mDet2);
 
-                drawTextWithShadow(ctx.textBuf, cx + 10.0f, cy + 5.0f, 0.36f, sel ? ctx.clrWhite : Ui::rgba(235, 230, 250),
-                    truncateString(mTitle, 24).c_str(), 0.18f);
-                drawText(ctx.textBuf, cx + 10.0f, cy + 21.0f, 0.28f, Ui::rgba(165, 160, 195),
-                    truncateString(mSub, 28).c_str(), 0.18f);
+                drawTextWithShadowFit(ctx.textBuf, cx + 10.0f, cy + 5.0f, 0.42f, sel ? ctx.clrWhite : Ui::rgba(235, 230, 250),
+                    mTitle.c_str(), 160.0f, 0.18f);
+                drawTextFit(ctx.textBuf, cx + 10.0f, cy + 23.0f, 0.36f, Ui::rgba(165, 160, 195),
+                    mSub.c_str(), 160.0f, 0.18f);
 
                 // Controles a la derecha según el tipo de apartado
                 if (opt == 1 || opt == 2 || opt == 3 || opt == 8 || opt == 9 || opt == 10 || opt == 17 || opt == 18) {
@@ -1449,9 +1534,9 @@ void runSettingsScreen(AppContext& ctx) {
                     else if (opt == 17) ratio = (ctx.settings.cursorScale - 0.5f) / 1.5f;
                     else if (opt == 18) ratio = (ctx.settings.bgDim - 20.0f) / 80.0f;
 
-                    drawRightAlignedText(ctx.textBuf, cx + cw - 10.0f, cy + 5.0f, 0.31f, Ui::rgba(65, 220, 255), mVal.c_str(), 0.19f);
-                    Ui::sliderBar(cx + 174.0f, cy + 21.0f, 110.0f, 9.0f, 0.19f, ratio, sel ? Ui::rgba(255, 65, 150) : Ui::rgba(65, 195, 255), sel);
-                } else if (opt == 11 || opt == 27 || opt == 14 || opt == 15 || opt == 20 || opt == 29 || opt == 28 || opt == 19) {
+                    drawRightAlignedTextFit(ctx.textBuf, cx + cw - 10.0f, cy + 5.0f, 0.36f, Ui::rgba(65, 220, 255), mVal.c_str(), 108.0f, 0.19f);
+                    Ui::sliderBar(cx + 174.0f, cy + 24.0f, 110.0f, 9.0f, 0.19f, ratio, sel ? Ui::rgba(255, 65, 150) : Ui::rgba(65, 195, 255), sel);
+                } else if (opt == 11 || opt == 27 || opt == 14 || opt == 15 || opt == 20 || opt == 29 || opt == 28 || opt == 19 || opt == 30) {
                     bool isOn = false;
                     if (opt == 11) isOn = ctx.settings.beatmapHitsounds;
                     else if (opt == 27) isOn = ctx.settings.songPreview;
@@ -1461,14 +1546,15 @@ void runSettingsScreen(AppContext& ctx) {
                     else if (opt == 29) isOn = ctx.settings.showFps;
                     else if (opt == 28) isOn = ctx.settings.showPlayfieldBorder;
                     else if (opt == 19) isOn = ctx.settings.enableVideo;
-                    Ui::toggleSwitch(cx + cw - 58.0f, cy + 10.0f, 48.0f, 18.0f, 0.19f, isOn, Ui::rgba(45, 225, 150));
+                    else if (opt == 30) isOn = ctx.settings.flipScreen;
+                    Ui::toggleSwitch(cx + cw - 58.0f, cy + 12.0f, 48.0f, 18.0f, 0.19f, isOn, Ui::rgba(45, 225, 150));
                 } else {
                     u32 pillBg = sel ? Ui::rgba(255, 42, 133, 240) : Ui::rgba(45, 34, 76, 240);
                     if (opt == 0) pillBg = ctx.settings.playOnBottomScreen ? Ui::rgba(28, 145, 105, 240) : Ui::rgba(145, 40, 135, 240);
-                    else if (opt == 24 || opt == 26) pillBg = Ui::rgba(35, 125, 215, 240);
-                    Ui::pill(cx + 174.0f, cy + 8.0f, 112.0f, 22.0f, 0.19f, pillBg);
-                    drawCenteredTextWithShadow(ctx.textBuf, cx + 230.0f, cy + 19.0f, 0.31f, ctx.clrWhite,
-                        truncateString(mVal, 15).c_str(), 0.21f);
+                    else if (opt == 24 || opt == 26 || opt == 32 || opt == 33) pillBg = Ui::rgba(35, 125, 215, 240);
+                    Ui::pill(cx + 174.0f, cy + 10.0f, 112.0f, 22.0f, 0.19f, pillBg);
+                    drawCenteredTextWithShadowFit(ctx.textBuf, cx + 230.0f, cy + 21.0f, 0.37f, ctx.clrWhite,
+                        mVal.c_str(), 102.0f, 0.21f);
                 }
             }
         }
@@ -1502,8 +1588,8 @@ void runSettingsScreen(AppContext& ctx) {
             if (isTab) {
                 drawRectOutline(tx, 4.0f, tw, th, 1.5f, Ui::rgba(255, 65, 150), 0.46f);
             }
-            drawCenteredTextWithShadow(ctx.textBuf, tx + tw * 0.5f, 15.0f, 0.30f,
-                isTab ? ctx.clrWhite : Ui::rgba(165, 160, 195), tabShortNames[t], 0.48f);
+            drawCenteredTextWithShadowFit(ctx.textBuf, tx + tw * 0.5f, 15.0f, 0.37f,
+                isTab ? ctx.clrWhite : Ui::rgba(165, 160, 195), tabShortNames[t], 53.0f, 0.48f);
         }
 
         // Sub-selector de modo en la pestaña TECLAS: [Standard] [Taiko] [Catch] [Mania]

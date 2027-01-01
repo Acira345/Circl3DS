@@ -133,16 +133,16 @@ void runSplashScreen(AppContext& ctx) {
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     s32 workerPrio = std::min<s32>(0x3F, prio + 1);
 
-    APT_SetAppCpuTimeLimit(isNew3DS ? 70 : 30);
+    Result cpuRes = APT_SetAppCpuTimeLimit(30);
     Thread scanThread = nullptr;
     if (isNew3DS) {
-        scanThread = threadCreate(scanThreadEntry, &workerData, 64 * 1024, workerPrio, 2, false);
+        scanThread = threadCreate(scanThreadEntry, &workerData, 128 * 1024, workerPrio, 2, false);
+    }
+    if (!scanThread && R_SUCCEEDED(cpuRes)) {
+        scanThread = threadCreate(scanThreadEntry, &workerData, 128 * 1024, workerPrio, 1, false);
     }
     if (!scanThread) {
-        scanThread = threadCreate(scanThreadEntry, &workerData, 64 * 1024, workerPrio, 1, false);
-    }
-    if (!scanThread) {
-        scanThread = threadCreate(scanThreadEntry, &workerData, 64 * 1024, workerPrio, -2, false);
+        scanThread = threadCreate(scanThreadEntry, &workerData, 128 * 1024, workerPrio, -2, false);
     }
 
     // Si fallara la creación del hilo, ejecutar directamente
@@ -155,13 +155,14 @@ void runSplashScreen(AppContext& ctx) {
     int tick = 0;
     float fadeOut = 0.0f;
     bool startingFade = false;
+    bool deferredTasksDone = false;
 
     // Paleta de colores de la pantalla de carga
     u32 clrTopBg1    = Ui::rgba(16, 14, 25);
     u32 clrTopBg2    = Ui::rgba(27, 22, 40);
     u32 clrBotBg1    = Ui::rgba(20, 18, 30);
     u32 clrBotBg2    = Ui::rgba(28, 24, 42);
-    u32 clrGear1     = Ui::rgba(255, 102, 171); // Rosa osu!
+    u32 clrGear1     = Ui::rgba(255, 102, 171); // Rosa Circl3DS
     u32 clrGear2     = Ui::rgba(184, 30, 95);   // Magenta profundo
     u32 clrProgressBg= Ui::rgba(32, 28, 48);
     u32 clrProgressFg= Ui::rgba(255, 102, 171);
@@ -177,6 +178,11 @@ void runSplashScreen(AppContext& ctx) {
         tick++;
         gearAngle += 0.055f;
 
+        if (tick == 2 && !deferredTasksDone) {
+            ctx.runDeferredStartupTasks();
+            deferredTasksDone = true;
+        }
+
         // Comprobar estado de finalización del hilo
         bool isDone = false;
         int currentFound = 0;
@@ -188,7 +194,7 @@ void runSplashScreen(AppContext& ctx) {
         std::snprintf(statusCopy, sizeof(statusCopy), "%s", workerData.statusMsg);
         LightLock_Unlock(&workerData.lock);
 
-        if (isDone && !startingFade) {
+        if (isDone && deferredTasksDone && !startingFade) {
             startingFade = true;
         }
 
@@ -208,18 +214,19 @@ void runSplashScreen(AppContext& ctx) {
         resetDrawFrameTextCache();
 
         // -------------------------------------------------------------
-        // 1. PANTALLA SUPERIOR (400 x 240): Presentación Oficial de osu!
+        // 1. PANTALLA SUPERIOR (400 x 240): Presentación de Circl3DS
         // -------------------------------------------------------------
-        int eyeCount = ctx.stereoActive ? 2 : 1;
+        bool allowStereo = ctx.stereoActive && !ctx.settings.flipScreen && ctx.topScreenRight;
+        int eyeCount = allowStereo ? 2 : 1;
         for (int eye = 0; eye < eyeCount; ++eye) {
             C3D_RenderTarget* target = (eye == 0) ? ctx.topScreen : ctx.topScreenRight;
-            C2D_SceneBegin(target);
             C2D_TargetClear(target, clrTopBg1);
+            ctx.beginTopScene(target);
 
             // Fondo con degradado vertical y ambiente estético
             Ui::gradV(0.0f, 0.0f, 400.0f, 240.0f, 0.05f, clrTopBg1, clrTopBg2);
 
-            // Triángulos flotantes sutiles estilo osu!lazer
+            // Triángulos flotantes sutiles
             for (int i = 0; i < 8; ++i) {
                 float seed = i * 14.3f;
                 float size = 10.0f + std::fmod(seed * 6.0f, 22.0f);
@@ -232,7 +239,7 @@ void runSplashScreen(AppContext& ctx) {
 
             // Separación 3D para la pantalla superior si el slider está activo
             float eyeOffset = 0.0f;
-            if (ctx.stereoActive) {
+            if (allowStereo) {
                 eyeOffset = (eye == 0) ? -3.0f * ctx.slider3D : 3.0f * ctx.slider3D;
             }
 
@@ -240,7 +247,7 @@ void runSplashScreen(AppContext& ctx) {
             float medallionY = 100.0f;
             float medallionRadius = 46.0f + beat * 2.5f;
 
-            // Galleta / Medallón de osu! pulsando
+            // Medallón pulsando
             drawOsuSplashMedallion(ctx.textBuf, medallionX, medallionY, medallionRadius, beat, tick, 0.88f);
 
             // Título "Circl3DS"
@@ -259,8 +266,8 @@ void runSplashScreen(AppContext& ctx) {
         // -------------------------------------------------------------
         // 2. PANTALLA INFERIOR (320 x 240): Mecanismo de Engranaje y Progreso
         // -------------------------------------------------------------
-        C2D_SceneBegin(ctx.bottomScreen);
         C2D_TargetClear(ctx.bottomScreen, clrBotBg1);
+        ctx.beginBottomScene();
 
         Ui::gradV(0.0f, 0.0f, 320.0f, 240.0f, 0.05f, clrBotBg1, clrBotBg2);
 

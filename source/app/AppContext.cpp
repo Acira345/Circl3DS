@@ -1,10 +1,16 @@
 #include "AppContext.hpp"
 
-void AppContext::init() {
+bool AppContext::init() {
     topScreen      = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
     topScreenRight = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
     bottomScreen   = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
     textBuf        = C2D_TextBufNew(4096);
+    if (!textBuf) {
+        textBuf = C2D_TextBufNew(2048);
+    }
+    if (!topScreen || !bottomScreen || !textBuf) {
+        return false;
+    }
 
     clrBgDark     = C2D_Color32(18, 16, 26, 255);
     clrPlayfield  = C2D_Color32(26, 24, 38, 255);
@@ -19,11 +25,8 @@ void AppContext::init() {
     clrMiss       = C2D_Color32(240, 70, 70, 255);
 
     settings.load();
-
-    skinMgr.initAndScan();
-    if (settings.skinIndex >= static_cast<int>(skinMgr.skins.size())) {
-        settings.skinIndex = 0;
-    }
+    settingsLoaded = true;
+    setGlobalFontScaleMode(settings.fontScaleMode);
 
     scoreMgr.load();
 
@@ -31,6 +34,7 @@ void AppContext::init() {
     audio.setVolumes(settings.musicVolume, settings.sfxVolume);
 
     multiMgr.enableBgDownload = (settings.multiDlOption != 0);
+    multiMgr.setOnlineServer(settings.onlineServerHost, settings.onlineServerPort);
 
     // Detectar nombre de usuario configurado en la consola 3DS
     sysUser = "Player3DS";
@@ -45,8 +49,8 @@ void AppContext::init() {
         if (!tmp.empty()) sysUser = tmp;
     }
     multiMgr.localPlayerName = sysUser;
+    // Fast boot: no frdInit ni escaneo de sdmc:/DCIM antes del frame 1
     profileMgr.init(sysUser);
-    profileMgr.refreshStats(scoreMgr, songMgr);
     updater.init();
 
     // Detectar si la consola es New Nintendo 3DS / New 2DS XL (804 MHz Quad-Core + 256 MB RAM)
@@ -55,22 +59,55 @@ void AppContext::init() {
     bgMaxW = isNew3DS ? 400 : 256;
     bgMaxH = isNew3DS ? 240 : 192;
 
-    // Decodificador de fondos en hilo secundario (usa nucleo dedicado en New 3DS)
+    // Decodificadores en hilos secundarios (usan nucleo 2 en New 3DS o Core 1 con MaxCpu=30%)
     bgLoader.start(isNew3DS);
     audio.startAsyncLoader(isNew3DS);
     videoPlayer.init(isNew3DS);
     previewDelay = 0;
     bgFade = 255.0f;
 
-    applyActiveSkinAudio();
-
     std::srand(static_cast<unsigned int>(osGetTime()));
     selectedSet = 0;
     selectedDiff = 0;
     carouselPos = 0.0f;
+    return true;
+}
+
+void AppContext::runDeferredStartupTasks() {
+    skinMgr.initAndScan();
+    if (settings.skinIndex < 0 || settings.skinIndex >= static_cast<int>(skinMgr.skins.size())) {
+        settings.skinIndex = 0;
+    }
+    applyActiveSkinAudio();
+    profileMgr.refreshMiiFromFrd();
+    profileMgr.refreshStats(scoreMgr, songMgr);
+}
+
+static u32 swapDpadBits(u32 mask) {
+    u32 out = mask & ~(KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT);
+    if (mask & KEY_DUP)    out |= KEY_DDOWN;
+    if (mask & KEY_DDOWN)  out |= KEY_DUP;
+    if (mask & KEY_DLEFT)  out |= KEY_DRIGHT;
+    if (mask & KEY_DRIGHT) out |= KEY_DLEFT;
+    return out;
+}
+
+static u32 swapStickBits(u32 mask) {
+    u32 out = mask & ~(KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT |
+                       KEY_CSTICK_UP | KEY_CSTICK_DOWN | KEY_CSTICK_LEFT | KEY_CSTICK_RIGHT);
+    if (mask & KEY_CPAD_UP)      out |= KEY_CPAD_DOWN;
+    if (mask & KEY_CPAD_DOWN)    out |= KEY_CPAD_UP;
+    if (mask & KEY_CPAD_LEFT)    out |= KEY_CPAD_RIGHT;
+    if (mask & KEY_CPAD_RIGHT)   out |= KEY_CPAD_LEFT;
+    if (mask & KEY_CSTICK_UP)    out |= KEY_CSTICK_DOWN;
+    if (mask & KEY_CSTICK_DOWN)  out |= KEY_CSTICK_UP;
+    if (mask & KEY_CSTICK_LEFT)  out |= KEY_CSTICK_RIGHT;
+    if (mask & KEY_CSTICK_RIGHT) out |= KEY_CSTICK_LEFT;
+    return out;
 }
 
 void AppContext::beginFrame() {
+    setGlobalFontScaleMode(settings.fontScaleMode);
     u64 nowTick = svcGetSystemTick();
     if (lastFrameTick != 0) {
         u64 deltaTicks = nowTick - lastFrameTick;
@@ -91,26 +128,50 @@ void AppContext::beginFrame() {
     cstick = {0, 0};
     hidCstickRead(&cstick);
 
+    if (settings.flipScreen) {
+        cpad.dx = static_cast<s16>(-cpad.dx);
+        cpad.dy = static_cast<s16>(-cpad.dy);
+        cstick.dx = static_cast<s16>(-cstick.dx);
+        cstick.dy = static_cast<s16>(-cstick.dy);
+        kDown = swapStickBits(kDown);
+        kHeld = swapStickBits(kHeld);
+        kUp   = swapStickBits(kUp);
+    }
+    // Navigation mask swaps ONLY D-Pad when flipped; A/B/X/Y/L/R/ZL/ZR and raw kDown stay physical.
+    kNavDown = settings.flipScreen ? swapDpadBits(kDown) : kDown;
+
     slider3D = osGet3DSliderState();
-    if (stereoEnabledState) {
-        if (slider3D < 0.02f) {
+    if (settings.flipScreen || !topScreenRight) {
+        if (stereoEnabledState) {
             stereoEnabledState = false;
             gfxSet3D(false);
         }
+        stereoActive = false;
     } else {
-        if (slider3D > 0.06f) {
-            stereoEnabledState = true;
-            gfxSet3D(true);
+        if (stereoEnabledState) {
+            if (slider3D < 0.02f) {
+                stereoEnabledState = false;
+                gfxSet3D(false);
+            }
+        } else {
+            if (slider3D > 0.06f) {
+                stereoEnabledState = true;
+                gfxSet3D(true);
+            }
         }
+        stereoActive = stereoEnabledState;
     }
-    stereoActive = stereoEnabledState;
     if (analogNavCooldown > 0) analogNavCooldown--;
 
     isTouching = (kHeld & KEY_TOUCH) != 0;
     touchJustDown = (kDown & KEY_TOUCH) != 0;
     touchJustUp   = (kUp & KEY_TOUCH) != 0;
-    if (isTouching) {
+    if (isTouching || touchJustDown) {
         hidTouchRead(&touch);
+        if (settings.flipScreen) {
+            touch.px = static_cast<u16>(319 - std::min<u16>(319, touch.px));
+            touch.py = static_cast<u16>(239 - std::min<u16>(239, touch.py));
+        }
     }
 
     animTick++;
@@ -126,20 +187,20 @@ void AppContext::beginFrame() {
 
     const SkinProfile& activeSkin = getActiveSkin();
     clrCursor = C2D_Color32(activeSkin.cursorColor.r, activeSkin.cursorColor.g, activeSkin.cursorColor.b, 255);
-    clrPrimary = C2D_Color32(
-        activeSkin.comboColors[0].r,
-        activeSkin.comboColors[0].g,
-        activeSkin.comboColors[0].b,
-        235
-    );
+    u8 pR = activeSkin.comboColors.empty() ? 255 : activeSkin.comboColors[0].r;
+    u8 pG = activeSkin.comboColors.empty() ? 102 : activeSkin.comboColors[0].g;
+    u8 pB = activeSkin.comboColors.empty() ? 171 : activeSkin.comboColors[0].b;
+    clrPrimary = C2D_Color32(pR, pG, pB, 235);
 }
 
 void AppContext::shutdown() {
+    directDl.shutdown();
     updater.shutdown();
     videoPlayer.shutdown();
     audio.stopAsyncLoader();
     bgLoader.stop();
     bgTex.unload();
+    profileMgr.avatarTex.unload();
     texSkinCursor.unload();
     texSkinCursorTrail.unload();
     texSkinCircle.unload();
@@ -179,7 +240,9 @@ void AppContext::shutdown() {
     texCatchPlate.unload();
     texCatchCatcher.unload();
 
-    settings.save();
+    if (settingsLoaded) {
+        settings.save();
+    }
     audio.exitAll();
     shutdownDrawTextCache();
     if (textBuf) {
@@ -390,8 +453,8 @@ void AppContext::updateSongPreview() {
         bgTex.unload();
     }
 
-    if (!settings.songPreview) {
-        audio.stopMusic();
+    if (!settings.songPreview || !audio.isDspReady()) {
+        if (audio.getIsPlaying()) audio.stopMusic();
         return;
     }
     std::string audioPath = curDiff.audioPath;
@@ -417,7 +480,7 @@ void AppContext::updateSongPreview() {
 }
 
 void AppContext::rotateMenuSong() {
-    if (!settings.songPreview) return;
+    if (!settings.songPreview || !audio.isDspReady()) return;
     if (songMgr.sets.empty()) {
         audio.stopMusic();
 
@@ -501,6 +564,26 @@ void AppContext::toggleSearchTag(const std::string& tag) {
     carouselPos = 0.0f;
     audio.playHitSound(2);
     updateSongPreview();
+}
+
+bool AppContext::editTextWithSwkbd(std::string& value, size_t maxLen, const char* hint, SwkbdType type) {
+    size_t cappedMax = std::max<size_t>(1, std::min<size_t>(maxLen, 255));
+    SwkbdState swkbd;
+    char inputBuf[256] = {0};
+    std::snprintf(inputBuf, sizeof(inputBuf), "%s", value.c_str());
+    swkbdInit(&swkbd, type, 2, static_cast<int>(cappedMax));
+    swkbdSetInitialText(&swkbd, inputBuf);
+    if (hint && hint[0] != '\0') {
+        swkbdSetHintText(&swkbd, hint);
+    }
+    swkbdSetButton(&swkbd, SWKBD_BUTTON_LEFT, LOC(STR_BACK), false);
+    swkbdSetButton(&swkbd, SWKBD_BUTTON_RIGHT, LOC(STR_SAVE), true);
+    SwkbdButton btn = swkbdInputText(&swkbd, inputBuf, std::min<size_t>(sizeof(inputBuf), cappedMax + 1));
+    if (btn == SWKBD_BUTTON_RIGHT || btn == SWKBD_BUTTON_CONFIRM) {
+        value = Beatmap::trim(inputBuf);
+        return true;
+    }
+    return false;
 }
 
 void AppContext::openSystemKeyboard() {
