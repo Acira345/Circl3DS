@@ -8,12 +8,12 @@ Das Spiel ist hochgradig optimiert, um selbst auf dem ursprünglichen Konsolenmo
 
 ---
 
-### 📲 Schnelle Installation (.CIA) — v4.1.0
+### 📲 Schnelle Installation (.CIA) — v4.2.0
 
-Scanne den untenstehenden QR-Code mit der Anwendung **FBI** auf deiner Konsole (`Remote Install` ➔ `Scan QR Code`), um `circl3ds.cia` direkt über WLAN herunterzuladen und zu installieren, oder lade `.cia` / `.3dsx` unter [Releases v4.1.0](https://github.com/Acira345/Circl3DS/releases/tag/4.1) herunter:
+Scanne den untenstehenden QR-Code mit der Anwendung **FBI** auf deiner Konsole (`Remote Install` ➔ `Scan QR Code`), um `circl3ds.cia` direkt über WLAN herunterzuladen und zu installieren, oder lade `.cia` / `.3dsx` unter [Releases v4.2.0](https://github.com/Acira345/Circl3DS/releases/tag/4.2) herunter:
 
 <div align="center">
-  <img width="400" height="400" alt="Circl3DS v4.1.0 QR" src="qr/circl3ds_v4.1.png" />
+  <img width="400" height="400" alt="Circl3DS v4.2.0 QR" src="qr/circl3ds_v4.2.png" />
 
   <p><i>Erfordert eine aktive WLAN-Verbindung sowie eine Custom Firmware (Luma3DS). Enthält einen integrierten Auto-Updater im Hauptmenü.</i></p>
 </div>

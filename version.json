@@ -1,8 +1,8 @@
 {
-  "version": "4.1.0",
-  "version_code": 410,
-  "title": "Circl3DS v4.1.0",
-  "changelog": "Auto-actualizador integrado, mejoras de conexion Wi-Fi Hub, video de fondo y correccion de replays.",
-  "cia_url": "https://github.com/Acira345/Circl3DS/releases/download/4.1/circl3ds.cia",
-  "3dsx_url": "https://github.com/Acira345/Circl3DS/releases/download/4.1/circl3ds.3dsx"
+  "version": "4.2.0",
+  "version_code": 420,
+  "title": "Circl3DS v4.2.0",
+  "changelog": "Licencia MIT, rotacion 180 grados, fuentes mas legibles, multijugador Online redisenado, descargador directo de canciones 3DS y estabilidad al iniciar.",
+  "cia_url": "https://github.com/Acira345/Circl3DS/releases/download/4.2/circl3ds.cia",
+  "3dsx_url": "https://github.com/Acira345/Circl3DS/releases/download/4.2/circl3ds.3dsx"
 }

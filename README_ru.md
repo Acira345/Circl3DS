@@ -8,12 +8,12 @@
 
 ---
 
-### 📲 Быстрая установка (.CIA) — v4.1.0
+### 📲 Быстрая установка (.CIA) — v4.2.0
 
-Отсканируйте приведённый ниже QR-код с помощью приложения **FBI** на вашей консоли (`Remote Install` ➔ `Scan QR Code`), чтобы загрузить и установить `circl3ds.cia` напрямую через Wi-Fi, или скачайте `.cia` / `.3dsx` со страницы [Releases v4.1.0](https://github.com/Acira345/Circl3DS/releases/tag/4.1):
+Отсканируйте приведённый ниже QR-код с помощью приложения **FBI** на вашей консоли (`Remote Install` ➔ `Scan QR Code`), чтобы загрузить и установить `circl3ds.cia` напрямую через Wi-Fi, или скачайте `.cia` / `.3dsx` со страницы [Releases v4.2.0](https://github.com/Acira345/Circl3DS/releases/tag/4.2):
 
 <div align="center">
-  <img width="400" height="400" alt="Circl3DS v4.1.0 QR" src="qr/circl3ds_v4.1.png" />
+  <img width="400" height="400" alt="Circl3DS v4.2.0 QR" src="qr/circl3ds_v4.2.png" />
 
   <p><i>Требуется активное Wi-Fi-соединение и установленная кастомная прошивка (Luma3DS). Включает встроенный автообновлятор в главном меню.</i></p>
 </div>

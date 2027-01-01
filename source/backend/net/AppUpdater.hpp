@@ -17,8 +17,8 @@ enum class UpdateState {
 
 class AppUpdater {
 public:
-    static constexpr const char* CURRENT_VERSION_STR = "4.1.0";
-    static constexpr int CURRENT_VERSION_CODE = 410; // formato: mayor*100 + menor*10 + parche
+    static constexpr const char* CURRENT_VERSION_STR = "4.2.0";
+    static constexpr int CURRENT_VERSION_CODE = 420; // formato: mayor*100 + menor*10 + parche
 
     AppUpdater();
     ~AppUpdater();

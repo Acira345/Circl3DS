@@ -705,7 +705,7 @@ bool DirectDownloadManager::openHttpGet(const std::string& startUrl,
 
         httpcSetSSLOpt(&ctx, SSLCOPT_DisableVerify);
         httpcSetKeepAlive(&ctx, HTTPC_KEEPALIVE_DISABLED);
-        httpcAddRequestHeaderField(&ctx, "User-Agent", "Circl3DS/4.1 (Nintendo 3DS)");
+        httpcAddRequestHeaderField(&ctx, "User-Agent", "Circl3DS/4.2 (Nintendo 3DS)");
         httpcAddRequestHeaderField(&ctx, "Accept", "*/*");
 
         res = httpcBeginRequest(&ctx);

@@ -8,12 +8,12 @@ El juego está ultra-optimizado para funcionar a **60 FPS estables** incluso en 
 
 ---
 
-### 📲 Instalación rápida (.CIA) — v4.1.0
+### 📲 Instalación rápida (.CIA) — v4.2.0
 
-Escanea el siguiente código QR desde la aplicación **FBI** en tu consola (`Remote Install` ➔ `Scan QR Code`) para descargar e instalar directamente `circl3ds.cia` vía Wi-Fi, o descárgalo desde [Releases v4.1.0](https://github.com/Acira345/Circl3DS/releases/tag/4.1) (`.cia` y `.3dsx`):
+Escanea el siguiente código QR desde la aplicación **FBI** en tu consola (`Remote Install` ➔ `Scan QR Code`) para descargar e instalar directamente `circl3ds.cia` vía Wi-Fi, o descárgalo desde [Releases v4.2.0](https://github.com/Acira345/Circl3DS/releases/tag/4.2) (`.cia` y `.3dsx`):
 
 <div align="center">
-  <img width="400" height="400" alt="Circl3DS v4.1.0 QR" src="qr/circl3ds_v4.1.png" />
+  <img width="400" height="400" alt="Circl3DS v4.2.0 QR" src="qr/circl3ds_v4.2.png" />
 
   <p><i>Requiere conexión Wi-Fi activa y Custom Firmware (Luma3DS). Incluye actualizador automático integrado en el menú principal.</i></p>
 </div>
